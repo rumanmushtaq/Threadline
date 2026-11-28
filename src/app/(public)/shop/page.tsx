@@ -1,15 +1,16 @@
-import { Banknote, ChevronLeft, ChevronRight, PhoneCall, Search, Shirt, Truck, X } from "lucide-react";
+import { ArrowDown, Banknote, ChevronLeft, ChevronRight, Search, Shirt, X } from "lucide-react";
 import { ShopCard } from "@/components/shop/shop-card";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { formatMoney } from "@/lib/format";
 import { AUDIENCE_LABEL, AUDIENCES } from "@/lib/sizes";
 import { cn } from "@/lib/utils";
 import { db } from "@/server/db";
 import { getCurrentCustomer } from "@/server/customer-session";
 import { getSettings } from "@/server/settings";
-import { listShop, SHOP_PAGE_SIZE, shopFiltersSchema, type ShopFilters } from "@/server/public-products";
+import { listShop, SHOP_PAGE_SIZE, shopFiltersSchema, type ShopFilters, type ShopItem } from "@/server/public-products";
 import { PublicHeader } from "../public-header";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -61,6 +62,9 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   const first = (page - 1) * SHOP_PAGE_SIZE + 1;
   const last = first + shop.items.length - 1;
   const categoryName = shop.categories.find((c) => c.slug === f.category)?.name;
+  // The big opening is for the first visit only; a filtered or later page gets a short title.
+  const featured = shop.items.filter((i) => i.imageUrl && i.available > 0).slice(0, 3);
+  const showHero = !filtered && page === 1 && featured.length > 0;
 
   const search = (className?: string) => (
     // A plain GET form: works before scripts load, and the result is a shareable URL.
@@ -74,52 +78,34 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   );
 
   return (
-    <>
+    <div className="relative overflow-x-clip">
+      {/* Warm copper glow behind the top of the page. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-[60rem] bg-[radial-gradient(ellipse_70%_55%_at_85%_0%,color-mix(in_oklch,var(--brand)_28%,transparent),transparent_70%),radial-gradient(ellipse_50%_40%_at_0%_30%,color-mix(in_oklch,var(--brand)_10%,transparent),transparent_70%)]"
+      />
       <PublicHeader brand={shop.brand} tagline={shop.tagline} customer={customer} wide />
-      <main className="mx-auto max-w-[1600px] space-y-8 px-4 py-6 sm:px-6 lg:space-y-10 lg:px-10 lg:py-10">
-        {/* Header band: brand promise on the left, how buying works on the right. */}
-        <section className="relative overflow-hidden rounded-[2rem] border bg-card px-5 py-6 sm:px-10 sm:py-12">
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_90%_0%,color-mix(in_oklch,var(--brand)_26%,transparent),transparent_55%),radial-gradient(ellipse_at_0%_100%,color-mix(in_oklch,var(--brand)_12%,transparent),transparent_50%)]"
-          />
-          <div className="relative grid gap-8 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
-            <div className="space-y-3">
-              <p className="text-[11px] font-semibold tracking-[0.24em] text-brand uppercase">{shop.brand} · The collection</p>
-              <h1 className="font-display text-4xl leading-[0.95] tracking-tight sm:text-6xl lg:text-7xl">
-                {categoryName ?? "Shop"}
-                {f.audience && <span className="text-muted-foreground"> · {AUDIENCE_LABEL[f.audience]}</span>}
-              </h1>
-              <p className="max-w-xl text-sm text-muted-foreground sm:text-base">
-                {shop.tagline ? `${shop.tagline} · ` : ""}
-                {shop.total} {shop.total === 1 ? "piece" : "pieces"}
-                {filtered ? " found" : " to choose from"}
-              </p>
-            </div>
-            {/* Phone: one line of small pills; larger screens: three tiles. */}
-            <ul className="flex flex-wrap gap-1.5 sm:hidden">
-              {["Cash on delivery", "Nationwide delivery", "Confirmed by call"].map((t) => (
-                <li key={t} className="rounded-full border bg-background/60 px-2.5 py-1 text-[11px] font-medium">
-                  {t}
-                </li>
-              ))}
-            </ul>
-            <ul className="hidden grid-cols-3 gap-3 sm:grid">
-              {[
-                { icon: Banknote, title: "Cash on delivery", text: "Pay when it arrives" },
-                { icon: Truck, title: "Nationwide", text: "Delivery across the country" },
-                { icon: PhoneCall, title: "We confirm", text: "By call or WhatsApp" },
-              ].map((t) => (
-                <li key={t.title} className="min-w-40 rounded-2xl border bg-background/60 p-4 backdrop-blur">
-                  <t.icon className="size-5 text-brand" strokeWidth={1.75} />
-                  <p className="mt-2 text-sm font-semibold">{t.title}</p>
-                  <p className="text-xs leading-snug text-muted-foreground">{t.text}</p>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
+      <div className="relative mx-auto max-w-[1600px] px-4 pt-6 pb-10 sm:px-6 lg:px-10 lg:pb-16">
+        {showHero ? (
+          <Hero brand={shop.brand} total={shop.total} featured={featured} currency={shop.currency} />
+        ) : (
+          <section className="relative space-y-3 pt-4 sm:pt-8">
+            <p className="text-[11px] font-semibold tracking-[0.3em] text-brand uppercase">{shop.brand} · The collection</p>
+            <h1 className="font-display text-5xl leading-[0.95] font-light tracking-tight sm:text-7xl">
+              {categoryName ?? (f.q ? <>“{f.q}”</> : "The collection")}
+              {f.audience && <em className="font-medium text-brand"> · {AUDIENCE_LABEL[f.audience]}</em>}
+            </h1>
+            <p className="text-muted-foreground">
+              {shop.total} {shop.total === 1 ? "piece" : "pieces"}
+              {filtered ? " found" : ""}
+            </p>
+          </section>
+        )}
+      </div>
 
+      <Ribbon />
+
+      <main id="collection" className="mx-auto max-w-[1600px] scroll-mt-20 space-y-8 px-4 py-10 sm:px-6 lg:px-10 lg:py-14">
         <div className="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-10 xl:gap-14">
           {/* Laptop: filters in a side column that stays in view. */}
           <aside className="hidden lg:block" aria-label="Filters">
@@ -189,6 +175,11 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
               </div>
             </div>
 
+            {showHero && (
+              <h2 className="font-display text-4xl font-light tracking-tight sm:text-5xl">
+                The <em className="font-medium text-brand">collection</em>
+              </h2>
+            )}
             {shop.items.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
                 <p>
@@ -250,7 +241,92 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
           </div>
         </div>
       </main>
-    </>
+    </div>
+  );
+}
+
+/** Opening: headline and buttons on the left, three in-stock pieces in tilted frames on the right. */
+function Hero({ brand, total, featured, currency }: { brand: string; total: number; featured: ShopItem[]; currency: string }) {
+  const [left, middle, right] = featured.length >= 3 ? featured : [undefined, featured[0], featured[1]];
+  return (
+    <section className="grid items-center gap-10 py-6 sm:py-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:gap-16 lg:py-16">
+      <div className="space-y-7 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 motion-safe:duration-700">
+        <p className="text-[11px] font-semibold tracking-[0.3em] text-brand uppercase">{brand} · The collection</p>
+        <h1 className="font-display text-6xl leading-[0.92] font-light tracking-tight sm:text-7xl xl:text-8xl">
+          Wear the <em className="font-medium text-brand">quiet</em> confidence.
+        </h1>
+        <p className="max-w-md text-base leading-relaxed text-muted-foreground sm:text-lg">
+          {total} pieces picked one by one. Order in a minute and pay in cash when it reaches you.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          <a
+            href="#collection"
+            className="inline-flex h-13 items-center gap-2 rounded-full bg-brand px-7 font-semibold text-brand-foreground shadow-[0_18px_40px_-12px_color-mix(in_oklch,var(--brand)_70%,transparent)] transition hover:-translate-y-0.5 hover:brightness-110"
+          >
+            Shop the collection <ArrowDown className="size-4" />
+          </a>
+          <span className="inline-flex h-13 items-center gap-2 rounded-full border px-6 font-medium">
+            <Banknote className="size-4 text-brand" /> Cash on delivery
+          </span>
+        </div>
+      </div>
+
+      <div className="relative mx-auto aspect-[10/7] w-full max-w-[44rem]">
+        {left && <Frame item={left} className="top-[8%] left-0 w-[36%] -rotate-6" />}
+        {middle && <Frame item={middle} className="top-0 left-[31%] z-10 w-[40%]" priority />}
+        {right && <Frame item={right} className="top-[12%] right-0 w-[34%] rotate-6" />}
+        {middle && (
+          <Link
+            href={`/p/${middle.slug}`}
+            className="absolute bottom-[2%] left-[33%] z-20 rounded-2xl border bg-background/80 px-4 py-3 shadow-2xl backdrop-blur-md transition hover:border-brand/60 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:delay-500 motion-safe:fill-mode-both motion-safe:duration-700"
+          >
+            <p className="max-w-48 truncate text-xs text-muted-foreground">{middle.name}</p>
+            <p className="text-lg font-semibold tabular">{formatMoney(middle.price, currency)}</p>
+          </Link>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Frame({ item, className, priority }: { item: ShopItem; className: string; priority?: boolean }) {
+  return (
+    <Link
+      href={`/p/${item.slug}`}
+      aria-label={item.name}
+      className={cn(
+        "group absolute aspect-[4/5] overflow-hidden rounded-[1.75rem] border bg-white shadow-[0_40px_80px_-24px_rgb(0_0_0/0.75)] transition duration-500 hover:z-30 hover:-translate-y-2 hover:rotate-0 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-700",
+        className,
+      )}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL */}
+      <img src={item.imageUrl!} alt="" loading={priority ? "eager" : "lazy"} className="size-full object-cover transition duration-700 group-hover:scale-105" />
+    </Link>
+  );
+}
+
+/** Slanted copper band with the buying promises, scrolling slowly. */
+function Ribbon() {
+  const line = ["Cash on delivery", "Nationwide delivery", "Confirmed on call", "Pay when it arrives"];
+  const run = (
+    <span className="flex shrink-0 items-center">
+      {[...line, ...line].map((t, i) => (
+        <span key={i} className="flex items-center">
+          <span className="px-6">{t}</span>
+          <span aria-hidden>✦</span>
+        </span>
+      ))}
+    </span>
+  );
+  return (
+    <div className="relative z-10 -mx-4 -rotate-[1.2deg] overflow-hidden bg-brand py-3.5 text-xs font-bold tracking-[0.22em] text-brand-foreground uppercase shadow-[0_20px_50px_-20px_color-mix(in_oklch,var(--brand)_80%,transparent)] sm:text-sm">
+      <div className="marquee flex w-max" aria-label="Cash on delivery, nationwide delivery, confirmed on call">
+        {run}
+        <span aria-hidden className="flex">
+          {run}
+        </span>
+      </div>
+    </div>
   );
 }
 

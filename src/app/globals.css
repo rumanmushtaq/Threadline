@@ -131,6 +131,30 @@
   --sidebar-ring: oklch(0.7 0.12 50);
 }
 
+/* Customer pages ("Midnight Luxe"): always dark, warm near-black with a copper accent. */
+.luxe {
+  color-scheme: dark;
+  --background: oklch(0.145 0.008 50);
+  --foreground: oklch(0.95 0.012 80);
+  --card: oklch(0.185 0.011 50);
+  --card-foreground: oklch(0.95 0.012 80);
+  --popover: oklch(0.19 0.011 50);
+  --popover-foreground: oklch(0.95 0.012 80);
+  --primary: oklch(0.74 0.12 55);
+  --primary-foreground: oklch(0.16 0.012 50);
+  --secondary: oklch(0.24 0.012 50);
+  --secondary-foreground: oklch(0.95 0.012 80);
+  --muted: oklch(0.23 0.011 50);
+  --muted-foreground: oklch(0.72 0.022 70);
+  --accent: oklch(0.25 0.014 50);
+  --accent-foreground: oklch(0.95 0.012 80);
+  --brand: oklch(0.74 0.12 55);
+  --brand-foreground: oklch(0.16 0.012 50);
+  --border: oklch(0.8 0.06 60 / 14%);
+  --input: oklch(0.8 0.06 60 / 18%);
+  --ring: oklch(0.74 0.12 55);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -159,4 +183,14 @@
 .lookbook-down { animation: lookbook-down 70s linear infinite; }
 @media (prefers-reduced-motion: reduce) {
   .lookbook-up, .lookbook-down { animation: none; }
+}
+
+/* Shop ribbon: the promise line scrolling sideways (the text is doubled so the loop is seamless). */
+@keyframes marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.marquee { animation: marquee 38s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .marquee { animation: none; }
 }

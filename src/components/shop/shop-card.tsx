@@ -7,8 +7,8 @@ import type { ShopItem } from "@/server/public-products";
 
 /**
  * Shop card: the photo sits on a white plate inside a framed card (the photos are shot on white,
- * so the plate keeps them clean in dark mode too). On hover the card lifts, the photo zooms, a
- * second photo fades in when there is one, and the arrow fills.
+ * so the plate keeps them clean on the dark page). On hover the card lifts with a copper glow,
+ * the photo zooms, a second photo fades in when there is one, and the Order pill turns copper.
  */
 export function ShopCard({ item, currency, index }: { item: ShopItem; currency: string; index: number }) {
   const soldOut = item.available <= 0;
@@ -19,7 +19,7 @@ export function ShopCard({ item, currency, index }: { item: ShopItem; currency: 
       className="group block h-full rounded-[1.75rem] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background focus-visible:outline-none motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 motion-safe:fill-mode-both motion-safe:duration-500"
       style={{ animationDelay: `${Math.min(index, 12) * 50}ms` }}
     >
-      <article className="relative flex h-full flex-col rounded-[1.75rem] border bg-card p-1.5 transition-[translate,box-shadow,border-color] duration-500 ease-out group-hover:-translate-y-1.5 group-hover:border-foreground/15 group-hover:shadow-[0_28px_60px_-24px_rgb(0_0_0/0.35)] sm:p-2">
+      <article className="relative flex h-full flex-col rounded-[1.75rem] border bg-gradient-to-b from-card to-background p-1.5 transition-[translate,box-shadow,border-color] duration-500 ease-out group-hover:-translate-y-1.5 group-hover:border-brand/45 group-hover:shadow-[0_30px_70px_-28px_color-mix(in_oklch,var(--brand)_55%,transparent)] sm:p-2">
         <div className="relative aspect-[4/5] overflow-hidden rounded-[1.35rem] bg-white">
           {item.imageUrl ? (
             <>
@@ -80,7 +80,7 @@ export function ShopCard({ item, currency, index }: { item: ShopItem; currency: 
           <p className="truncate text-[10px] font-semibold tracking-[0.16em] text-brand uppercase sm:text-[11px]">
             {[item.category, AUDIENCE_LABEL[item.audience]].filter(Boolean).join(" · ")}
           </p>
-          <h2 className="line-clamp-2 min-h-[2.6em] font-display text-[15px] leading-[1.3] tracking-tight sm:text-[17px]">{item.name}</h2>
+          <h2 className="line-clamp-2 min-h-[2.6em] font-display text-[15px] leading-[1.3] tracking-tight transition-colors group-hover:text-brand sm:text-lg">{item.name}</h2>
           {!soldOut && item.sizes.length > 0 && (
             <p className="text-[11px] text-muted-foreground sm:text-xs">
               Sizes <span className="font-medium text-foreground/80">{item.sizes.join(" · ")}</span>
@@ -92,9 +92,10 @@ export function ShopCard({ item, currency, index }: { item: ShopItem; currency: 
             </p>
             <span
               aria-hidden
-              className="grid size-8 shrink-0 place-items-center rounded-full border transition-all duration-500 group-hover:rotate-45 group-hover:border-foreground group-hover:bg-foreground group-hover:text-background sm:size-9"
+              className="flex h-8 shrink-0 items-center gap-1 rounded-full bg-foreground px-2.5 text-xs font-semibold text-background transition-all duration-500 group-hover:bg-brand group-hover:text-brand-foreground sm:h-9 sm:px-3.5"
             >
-              <ArrowUpRight className="size-4" />
+              <span className="hidden sm:inline">{soldOut ? "View" : "Order"}</span>
+              <ArrowUpRight className="size-4 transition-transform duration-500 group-hover:rotate-45" />
             </span>
           </div>
         </div>

@@ -42,10 +42,15 @@ export function ProductView({ product, customer, related }: { product: PublicPro
   const startOrder = () => (customer ? setOpen(true) : router.push(`/account/login?next=${encodeURIComponent(`/p/${product.slug}`)}&reason=order`));
 
   return (
-    <>
+    <div className="relative overflow-x-clip">
+      {/* Warm copper glow behind the top of the page, as on the shop. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-[50rem] bg-[radial-gradient(ellipse_60%_50%_at_90%_0%,color-mix(in_oklch,var(--brand)_24%,transparent),transparent_70%)]"
+      />
       <PublicHeader brand={product.brand} tagline={product.tagline} customer={customer} />
 
-      <main className="mx-auto max-w-6xl px-4 pt-4 pb-32 sm:px-6 md:pt-6 md:pb-20">
+      <main className="relative mx-auto max-w-6xl px-4 pt-4 pb-32 sm:px-6 md:pt-6 md:pb-20">
         <nav aria-label="Breadcrumb" className="mb-4 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground md:mb-6">
           <Link href="/shop" className="shrink-0 hover:text-foreground">
             Shop
@@ -68,10 +73,10 @@ export function ProductView({ product, customer, related }: { product: PublicPro
               <p className="text-[11px] font-semibold tracking-[0.22em] text-brand uppercase">
                 {[product.category, AUDIENCE_LABEL[product.audience]].filter(Boolean).join(" · ")}
               </p>
-              <h1 className="font-display text-4xl leading-[1.05] tracking-tight text-balance sm:text-5xl">{product.name}</h1>
+              <h1 className="font-display text-4xl leading-[1.02] font-light tracking-tight text-balance sm:text-6xl">{product.name}</h1>
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <p className="text-3xl font-semibold tracking-tight tabular">{formatMoney(product.price, product.currency)}</p>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-success/12 px-3 py-1 text-xs font-medium text-success">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-brand/40 bg-brand/10 px-3 py-1 text-xs font-medium text-brand">
                   <Banknote className="size-3.5" /> Cash on delivery
                 </span>
               </div>
@@ -229,7 +234,8 @@ export function ProductView({ product, customer, related }: { product: PublicPro
           if (!o) setPlaced(null);
         }}
       >
-        <SheetContent side="right" className="gap-0 overflow-y-auto data-[side=right]:w-full sm:data-[side=right]:max-w-lg">
+        {/* The sheet opens outside the page wrapper, so it takes the luxe colours itself. */}
+        <SheetContent side="right" className="dark luxe gap-0 overflow-y-auto text-foreground data-[side=right]:w-full sm:data-[side=right]:max-w-lg">
           {placed ? (
             <Confirmation placed={placed} currency={product.currency} onClose={() => setOpen(false)} />
           ) : (
@@ -244,7 +250,7 @@ export function ProductView({ product, customer, related }: { product: PublicPro
           )}
         </SheetContent>
       </Sheet>
-    </>
+    </div>
   );
 }
 
@@ -281,7 +287,7 @@ function Gallery({ images, name, soldOut }: { images: PublicProduct["images"]; n
               src={img.url}
               alt={i === 0 ? name : ""}
               loading={i === 0 ? "eager" : "lazy"}
-              className={cn("aspect-[4/5] w-full shrink-0 snap-center object-cover", soldOut && "grayscale")}
+              className={cn("aspect-[4/5] w-full shrink-0 snap-center bg-white object-cover", soldOut && "grayscale")}
             />
           ))}
         </div>
@@ -323,7 +329,7 @@ function Gallery({ images, name, soldOut }: { images: PublicProduct["images"]; n
           </div>
         )}
         <div
-          className="group relative cursor-zoom-in overflow-hidden rounded-3xl bg-muted ring-1 ring-foreground/5"
+          className="group relative cursor-zoom-in overflow-hidden rounded-[2rem] border bg-white shadow-[0_40px_80px_-30px_rgb(0_0_0/0.7)]"
           onMouseMove={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             e.currentTarget.style.setProperty("--zx", `${((e.clientX - r.left) / r.width) * 100}%`);
