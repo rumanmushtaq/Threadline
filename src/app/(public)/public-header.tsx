@@ -1,20 +1,24 @@
 import { UserRound } from "lucide-react";
 import Link from "next/link";
 import { LogoMark } from "@/components/brand/logo-mark";
+import { cn } from "@/lib/utils";
 
 /** Header for customer pages: the brand leads back to the product list; sign in or your account on the right. */
 export function PublicHeader({
   brand,
   tagline,
   customer,
+  wide,
 }: {
   brand: string;
   tagline?: string | null;
   customer?: { name: string } | null;
+  /** Match the full-width shop layout instead of the narrower product pages. */
+  wide?: boolean;
 }) {
   return (
     <header className="sticky top-0 z-20 border-b bg-background/90 backdrop-blur">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+      <div className={cn("mx-auto flex h-14 items-center justify-between gap-4 px-4 sm:px-6", wide ? "max-w-[1600px] lg:px-10" : "max-w-6xl")}>
         <Link href="/shop" className="flex items-center gap-2.5 font-display text-xl tracking-tight">
           <LogoMark size={30} />
           {brand}
