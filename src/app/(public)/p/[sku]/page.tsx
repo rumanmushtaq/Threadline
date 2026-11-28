@@ -6,7 +6,7 @@ import { formatMoney } from "@/lib/format";
 import { AUDIENCE_LABEL } from "@/lib/sizes";
 import { getCurrentCustomer } from "@/server/customer-session";
 import { db } from "@/server/db";
-import { getPublicProduct, recordView } from "@/server/public-products";
+import { getPublicProduct, recordView, relatedProducts } from "@/server/public-products";
 import { ProductView } from "./product-view";
 import { appUrl } from "@/server/app-url";
 
@@ -30,8 +30,13 @@ export default async function PublicProductPage({ params }: { params: Promise<{ 
   const { sku } = await params;
   const [product, account] = await Promise.all([load(sku), getCurrentCustomer()]);
   if (!product) notFound();
+  // "You may also like" is extra: if it fails, the product page still shows.
+  const related = await relatedProducts(db, product).catch((e) => {
+    console.error("related products failed", e);
+    return [];
+  });
   after(() => recordView(db, product.slug).catch(() => {}));
   // Only the shopper's own saved details go to the page, to fill in the order form.
   const customer = account && { name: account.name, phone: account.phone, whatsapp: account.whatsapp, address: account.address, city: account.city };
-  return <ProductView product={product} customer={customer} />;
+  return <ProductView product={product} customer={customer} related={related} />;
 }

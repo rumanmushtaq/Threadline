@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createProduct, setProductArchived, setProductPublished } from "@/server/products";
-import { listShop, shopFiltersSchema } from "@/server/public-products";
+import { getPublicProduct, listShop, relatedProducts, shopFiltersSchema } from "@/server/public-products";
 import { recordStockMovement } from "@/server/inventory";
 import { db, productInput, resetDb, seedUsers, testDb, testImage } from "./helpers";
 
@@ -68,5 +68,23 @@ describe("shop page", () => {
       sort: "newest",
       page: 1,
     });
+  });
+});
+
+describe("you may also like", () => {
+  it("shows other on-sale pieces, same category first, never the product itself", async () => {
+    const cats = await db.query.categories.findMany();
+    const tees = cats.find((c) => c.name === "T-Shirts")!;
+    const hoodies = cats.find((c) => c.name === "Hoodies & Sweatshirts")!;
+    await make({ name: "Main Tee", categoryId: tees.id });
+    await make({ name: "Other Tee", categoryId: tees.id });
+    await make({ name: "Some Hoodie", categoryId: hoodies.id });
+    const hidden = await make({ name: "Hidden Tee", categoryId: tees.id });
+    await setProductPublished(db, ids.adminId, hidden.id, false);
+
+    const main = (await all()).items.find((i) => i.name === "Main Tee")!;
+    const related = await relatedProducts(db, (await getPublicProduct(db, main.slug))!);
+    expect(related.map((r) => r.name)).toEqual(["Other Tee", "Some Hoodie"]);
+    expect(JSON.stringify(related)).not.toMatch(/purchase|cost|margin|profit/);
   });
 });

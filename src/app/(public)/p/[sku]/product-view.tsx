@@ -1,9 +1,10 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Check, CheckCircle2, Loader2, Minus, Plus, ShieldCheck, Truck } from "lucide-react";
+import { ArrowRight, Banknote, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Loader2, Minus, PhoneCall, Plus, Share2, Truck } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
@@ -15,18 +16,17 @@ import { formatMoney } from "@/lib/format";
 import { AUDIENCE_LABEL, SIZE_LABEL, type Size } from "@/lib/sizes";
 import { cn } from "@/lib/utils";
 import { orderInputSchema } from "@/lib/validation/order";
-import type { PublicProduct } from "@/server/public-products";
+import type { PublicProduct, ShopItem } from "@/server/public-products";
 import { PublicHeader } from "../../public-header";
 import { placeOrderAction } from "./actions";
-import { StockBadge } from "@/components/shop/stock-badge";
+import { ShopCard } from "@/components/shop/shop-card";
 
 export type SavedCustomer = { name: string; phone: string | null; whatsapp: string | null; address: string | null; city: string | null };
 
 type Placed = { orderNumber: string; totalMinor: number; productName: string; size: string; quantity: number };
 
-export function ProductView({ product, customer }: { product: PublicProduct; customer: SavedCustomer | null }) {
+export function ProductView({ product, customer, related }: { product: PublicProduct; customer: SavedCustomer | null; related: ShopItem[] }) {
   const router = useRouter();
-  const [active, setActive] = useState(0);
   const firstAvailable = product.sizes.find((s) => s.available > 0)?.size ?? null;
   const [size, setSize] = useState<Size | null>(firstAvailable);
   const [qty, setQty] = useState(1);
@@ -36,7 +36,8 @@ export function ProductView({ product, customer }: { product: PublicProduct; cus
   const selected = product.sizes.find((s) => s.size === size);
   const maxQty = Math.min(selected?.available ?? 0, product.maxOrderQuantity);
   const soldOut = !firstAvailable;
-  const image = product.images[active];
+  const totalLeft = product.sizes.reduce((n, s) => n + s.available, 0);
+  const total = formatMoney(product.price * qty, product.currency);
   // Visitors can browse freely; ordering needs a shopper account (sign in, then back here).
   const startOrder = () => (customer ? setOpen(true) : router.push(`/account/login?next=${encodeURIComponent(`/p/${product.slug}`)}&reason=order`));
 
@@ -44,116 +45,181 @@ export function ProductView({ product, customer }: { product: PublicProduct; cus
     <>
       <PublicHeader brand={product.brand} tagline={product.tagline} customer={customer} />
 
-      <main className="mx-auto grid max-w-6xl gap-8 px-4 py-6 pb-28 sm:px-6 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] md:gap-12 md:py-10 md:pb-10">
-        <section className="space-y-3">
-          <div className="relative overflow-hidden rounded-2xl bg-muted">
-            <StockBadge available={product.sizes.reduce((n, s) => n + s.available, 0)} className="absolute top-3 left-3 z-10" />
-            {image ? (
-              // eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL
-              <img src={image.url} alt={product.name} className="aspect-[4/5] w-full object-cover" />
-            ) : (
-              <div className="aspect-[4/5]" />
-            )}
-          </div>
-          {product.images.length > 1 && (
-            <div className="flex gap-2 overflow-x-auto">
-              {product.images.map((img, i) => (
-                <button
-                  key={img.url}
-                  type="button"
-                  onClick={() => setActive(i)}
-                  aria-label={`Show image ${i + 1}`}
-                  className={cn("shrink-0 overflow-hidden rounded-lg border-2 transition", i === active ? "border-foreground" : "border-transparent opacity-75 hover:opacity-100")}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL */}
-                  <img src={img.url} alt="" className="h-20 w-16 object-cover" />
-                </button>
-              ))}
-            </div>
+      <main className="mx-auto max-w-6xl px-4 pt-4 pb-32 sm:px-6 md:pt-6 md:pb-20">
+        <nav aria-label="Breadcrumb" className="mb-4 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground md:mb-6">
+          <Link href="/shop" className="shrink-0 hover:text-foreground">
+            Shop
+          </Link>
+          {product.category && (
+            <>
+              <ChevronRight className="size-3 shrink-0" />
+              <span className="shrink-0">{product.category}</span>
+            </>
           )}
-        </section>
+          <ChevronRight className="size-3 shrink-0" />
+          <span className="truncate text-foreground">{product.name}</span>
+        </nav>
 
-        <section className="space-y-7 md:pt-4">
-          <div className="space-y-3">
-            <p className="text-xs font-medium tracking-[0.2em] text-brand uppercase">
-              {[product.category, AUDIENCE_LABEL[product.audience]].filter(Boolean).join(" · ")}
-            </p>
-            <h1 className="font-display text-4xl leading-tight tracking-tight sm:text-5xl">{product.name}</h1>
-            <p className="text-2xl font-semibold tabular">{formatMoney(product.price, product.currency)}</p>
-            <p className="font-mono text-xs text-muted-foreground">SKU {product.sku}</p>
-          </div>
+        <div className="grid gap-8 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:gap-12 lg:gap-16">
+          <Gallery images={product.images} name={product.name} soldOut={soldOut} />
 
-          <p className="leading-relaxed whitespace-pre-line text-muted-foreground">{product.description}</p>
-
-          <div className="space-y-3">
-            <div className="flex items-baseline justify-between">
-              <p className="text-sm font-medium">Size</p>
-              {selected && selected.available > 0 && selected.available <= 5 && (
-                <p className="text-xs text-brand">Only {selected.available} left in {selected.size}</p>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Size">
-              {product.sizes.map((s) => {
-                const out = s.available <= 0;
-                return (
-                  <button
-                    key={s.size}
-                    type="button"
-                    role="radio"
-                    aria-checked={size === s.size}
-                    disabled={out}
-                    title={out ? "Sold out" : SIZE_LABEL[s.size]}
-                    onClick={() => {
-                      setSize(s.size);
-                      setQty(1);
-                    }}
-                    className={cn(
-                      "h-12 min-w-14 rounded-xl border px-4 text-sm font-medium transition",
-                      size === s.size ? "border-foreground bg-foreground text-background" : "hover:border-foreground/50",
-                      out && "cursor-not-allowed text-muted-foreground line-through opacity-50 hover:border-border",
-                    )}
-                  >
-                    {s.size}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {!soldOut && (
-            <div className="space-y-3">
-              <p className="text-sm font-medium">Quantity</p>
-              <div className="inline-flex items-center rounded-xl border">
-                <Button type="button" variant="ghost" size="icon" aria-label="Decrease quantity" disabled={qty <= 1} onClick={() => setQty((q) => q - 1)}>
-                  <Minus />
-                </Button>
-                <span className="w-10 text-center tabular" aria-live="polite">
-                  {qty}
+          <section className="space-y-7 md:sticky md:top-20 md:self-start">
+            <div className="space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-500">
+              <p className="text-[11px] font-semibold tracking-[0.22em] text-brand uppercase">
+                {[product.category, AUDIENCE_LABEL[product.audience]].filter(Boolean).join(" · ")}
+              </p>
+              <h1 className="font-display text-4xl leading-[1.05] tracking-tight text-balance sm:text-5xl">{product.name}</h1>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <p className="text-3xl font-semibold tracking-tight tabular">{formatMoney(product.price, product.currency)}</p>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-success/12 px-3 py-1 text-xs font-medium text-success">
+                  <Banknote className="size-3.5" /> Cash on delivery
                 </span>
-                <Button type="button" variant="ghost" size="icon" aria-label="Increase quantity" disabled={qty >= maxQty} onClick={() => setQty((q) => q + 1)}>
-                  <Plus />
-                </Button>
+              </div>
+              <StockLine soldOut={soldOut} totalLeft={totalLeft} />
+            </div>
+
+            {product.description && <p className="leading-relaxed whitespace-pre-line text-muted-foreground">{product.description}</p>}
+
+            <div className="space-y-3">
+              <div className="flex items-baseline justify-between gap-3">
+                <p className="text-sm font-medium">
+                  Size{selected && <span className="text-muted-foreground"> · {SIZE_LABEL[selected.size]}</span>}
+                </p>
+                {selected && selected.available > 0 && selected.available <= 5 && (
+                  <p className="text-xs font-medium text-warning-foreground dark:text-warning">Only {selected.available} left in this size</p>
+                )}
+              </div>
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))] gap-2" role="radiogroup" aria-label="Size">
+                {product.sizes.map((s) => {
+                  const out = s.available <= 0;
+                  const on = size === s.size;
+                  return (
+                    <button
+                      key={s.size}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      disabled={out}
+                      title={out ? "Sold out" : SIZE_LABEL[s.size]}
+                      onClick={() => {
+                        setSize(s.size);
+                        setQty(1);
+                      }}
+                      className={cn(
+                        "flex h-16 flex-col items-center justify-center rounded-2xl border text-base font-semibold transition-all duration-200",
+                        on ? "scale-[1.03] border-foreground bg-foreground text-background shadow-lg shadow-foreground/15" : "bg-card hover:-translate-y-0.5 hover:border-foreground/50",
+                        out && "cursor-not-allowed bg-muted/50 text-muted-foreground/60 hover:translate-y-0 hover:border-border",
+                      )}
+                    >
+                      <span className={cn(out && "line-through")}>{s.size}</span>
+                      <span className={cn("text-[10px] font-medium", on ? "text-background/70" : "text-muted-foreground")}>
+                        {out ? "Sold out" : s.available <= 5 ? `${s.available} left` : SIZE_LABEL[s.size]}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
-          )}
 
-          <div className="hidden md:block">
-            <OrderButton soldOut={soldOut} total={formatMoney(product.price * qty, product.currency)} onClick={startOrder} />
-          </div>
+            {!soldOut && (
+              <div className="flex gap-3">
+                <div className="inline-flex h-13 shrink-0 items-center rounded-xl border bg-card">
+                  <Button type="button" variant="ghost" size="icon" aria-label="Decrease quantity" disabled={qty <= 1} onClick={() => setQty((q) => q - 1)}>
+                    <Minus />
+                  </Button>
+                  <span className="w-8 text-center font-medium tabular" aria-live="polite">
+                    {qty}
+                  </span>
+                  <Button type="button" variant="ghost" size="icon" aria-label="Increase quantity" disabled={qty >= maxQty} onClick={() => setQty((q) => q + 1)}>
+                    <Plus />
+                  </Button>
+                </div>
+                <div className="hidden flex-1 md:block">
+                  <OrderButton soldOut={soldOut} total={total} onClick={startOrder} />
+                </div>
+              </div>
+            )}
+            {soldOut && (
+              <div className="hidden md:block">
+                <OrderButton soldOut total={total} onClick={startOrder} />
+              </div>
+            )}
 
-          <ul className="grid gap-3 border-t pt-6 text-sm text-muted-foreground sm:grid-cols-2">
-            <li className="flex items-center gap-2">
-              <Truck className="size-4 text-foreground" /> Delivery across the country
-            </li>
-            <li className="flex items-center gap-2">
-              <ShieldCheck className="size-4 text-foreground" /> Pay when you receive
-            </li>
-          </ul>
-        </section>
+            <ShareButton name={product.name} />
+
+            <ul className="grid grid-cols-3 gap-2">
+              {[
+                { icon: Truck, title: "Nationwide", text: "Delivery across the country" },
+                { icon: Banknote, title: "Pay on delivery", text: "Pay when you receive" },
+                { icon: PhoneCall, title: "We confirm", text: "Call or WhatsApp before dispatch" },
+              ].map((t) => (
+                <li key={t.title} className="space-y-1.5 rounded-2xl border bg-card p-3 text-center">
+                  <t.icon className="mx-auto size-5 text-brand" strokeWidth={1.75} />
+                  <p className="text-xs font-semibold">{t.title}</p>
+                  <p className="text-[11px] leading-snug text-muted-foreground">{t.text}</p>
+                </li>
+              ))}
+            </ul>
+
+            <div className="divide-y border-y">
+              <Fold title="Product details" open>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+                  {product.category && <DetailRow k="Category" v={product.category} />}
+                  <DetailRow k="For" v={AUDIENCE_LABEL[product.audience]} />
+                  <DetailRow k="Sizes" v={product.sizes.map((s) => s.size).join(", ")} />
+                  <DetailRow k="Product code" v={<span className="font-mono text-xs">{product.sku}</span>} />
+                </dl>
+              </Fold>
+              <Fold title="Delivery & payment">
+                <ul className="list-disc space-y-1.5 pl-4">
+                  <li>Delivery across the country.</li>
+                  <li>Pay in cash when the parcel reaches you.</li>
+                  <li>We call or WhatsApp you to confirm your order and the delivery charge before dispatch.</li>
+                </ul>
+              </Fold>
+            </div>
+          </section>
+        </div>
+
+        {related.length > 0 && (
+          <section className="mt-20 space-y-6 md:mt-28" aria-labelledby="related-title">
+            <div className="flex items-end justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-[11px] font-semibold tracking-[0.22em] text-brand uppercase">Complete the look</p>
+                <h2 id="related-title" className="font-display text-3xl tracking-tight sm:text-4xl">
+                  You may also like
+                </h2>
+              </div>
+              <Link href="/shop" className="group flex shrink-0 items-center gap-1 text-sm font-medium">
+                View all <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+              </Link>
+            </div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-8 sm:gap-x-6 md:grid-cols-4">
+              {related.map((item, i) => (
+                <ShopCard key={item.slug} item={item} currency={product.currency} index={i} />
+              ))}
+            </div>
+          </section>
+        )}
       </main>
 
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-background/95 p-3 backdrop-blur md:hidden">
-        <OrderButton soldOut={soldOut} total={formatMoney(product.price * qty, product.currency)} onClick={startOrder} />
+      {/* Phone: the order button stays in reach, with the piece and total beside it. */}
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-background/95 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md md:hidden">
+        <div className="flex items-center gap-3">
+          {product.images[0] && (
+            // eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL
+            <img src={product.images[0].url} alt="" className="size-12 shrink-0 rounded-xl object-cover ring-1 ring-foreground/10" />
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs text-muted-foreground">
+              {size ? `Size ${size}` : "Choose a size"} · {qty} {qty === 1 ? "piece" : "pieces"}
+            </p>
+            <p className="font-semibold tabular">{total}</p>
+          </div>
+          <Button size="lg" className="h-12 shrink-0 rounded-xl px-6 text-base" disabled={soldOut} onClick={startOrder}>
+            {soldOut ? "Sold out" : "Order now"}
+          </Button>
+        </div>
       </div>
 
       <Sheet
@@ -182,10 +248,210 @@ export function ProductView({ product, customer }: { product: PublicProduct; cus
   );
 }
 
+/**
+ * Photos. Phone: swipe between them, with dots. Laptop: thumbnails on the left and a
+ * large photo that zooms in under the mouse.
+ */
+function Gallery({ images, name, soldOut }: { images: PublicProduct["images"]; name: string; soldOut: boolean }) {
+  const [active, setActive] = useState(0);
+  const strip = useRef<HTMLDivElement>(null);
+  const image = images[active];
+  const go = (i: number) => setActive((i + images.length) % images.length);
+
+  if (!images.length) {
+    return <div className="grid aspect-[4/5] place-items-center rounded-3xl bg-gradient-to-br from-muted to-accent" />;
+  }
+
+  return (
+    <section className="min-w-0 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-700" aria-label="Photos">
+      {/* Phone */}
+      <div className="relative -mx-4 md:hidden">
+        <div
+          ref={strip}
+          className="flex snap-x snap-mandatory overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            setActive(Math.round(el.scrollLeft / el.clientWidth));
+          }}
+        >
+          {images.map((img, i) => (
+            // eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL
+            <img
+              key={img.url}
+              src={img.url}
+              alt={i === 0 ? name : ""}
+              loading={i === 0 ? "eager" : "lazy"}
+              className={cn("aspect-[4/5] w-full shrink-0 snap-center object-cover", soldOut && "grayscale")}
+            />
+          ))}
+        </div>
+        {images.length > 1 && (
+          <div className="absolute inset-x-0 bottom-3 flex justify-center gap-1.5">
+            {images.map((img, i) => (
+              <button
+                key={img.url}
+                type="button"
+                aria-label={`Show photo ${i + 1}`}
+                onClick={() => strip.current?.scrollTo({ left: i * strip.current.clientWidth, behavior: "smooth" })}
+                className={cn("h-1.5 rounded-full bg-white/90 shadow transition-all", i === active ? "w-6" : "w-1.5 opacity-60")}
+              />
+            ))}
+          </div>
+        )}
+        {soldOut && <SoldOutTag />}
+      </div>
+
+      {/* Laptop */}
+      <div className={cn("hidden gap-3 md:grid", images.length > 1 && "grid-cols-[4.5rem_minmax(0,1fr)]")}>
+        {images.length > 1 && (
+          <div className="flex max-h-[min(80vh,46rem)] flex-col gap-2 overflow-y-auto [scrollbar-width:none]">
+            {images.map((img, i) => (
+              <button
+                key={img.url}
+                type="button"
+                onClick={() => setActive(i)}
+                aria-label={`Show photo ${i + 1}`}
+                className={cn(
+                  "shrink-0 overflow-hidden rounded-xl ring-2 ring-offset-2 ring-offset-background transition",
+                  i === active ? "ring-foreground" : "opacity-60 ring-transparent hover:opacity-100",
+                )}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL */}
+                <img src={img.url} alt="" className="aspect-[4/5] w-full object-cover" />
+              </button>
+            ))}
+          </div>
+        )}
+        <div
+          className="group relative cursor-zoom-in overflow-hidden rounded-3xl bg-muted ring-1 ring-foreground/5"
+          onMouseMove={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            e.currentTarget.style.setProperty("--zx", `${((e.clientX - r.left) / r.width) * 100}%`);
+            e.currentTarget.style.setProperty("--zy", `${((e.clientY - r.top) / r.height) * 100}%`);
+          }}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL */}
+          <img
+            key={image.url}
+            src={image.url}
+            alt={name}
+            className={cn(
+              "aspect-[4/5] w-full object-cover transition-transform duration-300 ease-out [transform-origin:var(--zx,50%)_var(--zy,50%)] group-hover:scale-[1.8] motion-safe:animate-in motion-safe:fade-in",
+              soldOut && "grayscale",
+            )}
+          />
+          {images.length > 1 && (
+            <>
+              <GalleryArrow side="left" onClick={() => go(active - 1)} />
+              <GalleryArrow side="right" onClick={() => go(active + 1)} />
+              <span className="absolute right-4 bottom-4 rounded-full bg-background/85 px-2.5 py-1 text-xs font-medium tabular backdrop-blur-md">
+                {active + 1} / {images.length}
+              </span>
+            </>
+          )}
+          {soldOut && <SoldOutTag />}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function GalleryArrow({ side, onClick }: { side: "left" | "right"; onClick: () => void }) {
+  const Icon = side === "left" ? ChevronLeft : ChevronRight;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={side === "left" ? "Previous photo" : "Next photo"}
+      className={cn(
+        "absolute top-1/2 grid size-10 -translate-y-1/2 cursor-pointer place-items-center rounded-full bg-background/90 opacity-0 shadow-lg backdrop-blur-md transition group-hover:opacity-100 hover:scale-105 focus-visible:opacity-100",
+        side === "left" ? "left-4" : "right-4",
+      )}
+    >
+      <Icon className="size-5" />
+    </button>
+  );
+}
+
+function SoldOutTag() {
+  return (
+    <span className="absolute top-4 left-4 rounded-full bg-foreground/90 px-3.5 py-1.5 text-[11px] font-semibold tracking-[0.18em] text-background uppercase">
+      Sold out
+    </span>
+  );
+}
+
+function StockLine({ soldOut, totalLeft }: { soldOut: boolean; totalLeft: number }) {
+  if (soldOut) return <p className="text-sm text-muted-foreground">Sold out for now. New stock may arrive soon.</p>;
+  const few = totalLeft <= 5;
+  return (
+    <p className={cn("flex items-center gap-2 text-sm font-medium", few ? "text-warning-foreground dark:text-warning" : "text-success")}>
+      <span className="relative flex size-2">
+        <span className="absolute inline-flex size-full rounded-full bg-current opacity-50 motion-safe:animate-ping" />
+        <span className="relative inline-flex size-2 rounded-full bg-current" />
+      </span>
+      {few ? `Selling fast: only ${totalLeft} left` : "In stock, ready to dispatch"}
+    </p>
+  );
+}
+
+/** Opens the phone's share sheet; on a laptop, opens WhatsApp with the link. */
+function ShareButton({ name }: { name: string }) {
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        const url = window.location.href;
+        if (navigator.share) {
+          await navigator.share({ title: name, url }).catch(() => {});
+          return;
+        }
+        window.open(`https://wa.me/?text=${encodeURIComponent(`${name} ${url}`)}`, "_blank", "noopener");
+      }}
+      className="flex w-full items-center justify-center gap-2 text-sm font-medium text-muted-foreground transition hover:text-foreground"
+    >
+      <Share2 className="size-4" /> Share with a friend
+    </button>
+  );
+}
+
+function Fold({ title, open, children }: { title: string; open?: boolean; children: React.ReactNode }) {
+  return (
+    <details open={open} className="group/fold py-4">
+      <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold [&::-webkit-details-marker]:hidden">
+        {title}
+        <ChevronDown className="size-4 text-muted-foreground transition-transform group-open/fold:rotate-180" />
+      </summary>
+      <div className="pt-3 text-sm leading-relaxed text-muted-foreground">{children}</div>
+    </details>
+  );
+}
+
+function DetailRow({ k, v }: { k: string; v: React.ReactNode }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{k}</dt>
+      <dd className="text-foreground">{v}</dd>
+    </>
+  );
+}
+
 function OrderButton({ soldOut, total, onClick }: { soldOut: boolean; total: string; onClick: () => void }) {
   return (
-    <Button size="lg" className="h-13 w-full rounded-xl text-base" disabled={soldOut} onClick={onClick}>
-      {soldOut ? "Sold out" : `Order Now · ${total}`}
+    <Button
+      size="lg"
+      className="group h-13 w-full gap-2 rounded-xl text-base shadow-lg shadow-foreground/15 transition-all hover:-translate-y-0.5 hover:shadow-xl"
+      disabled={soldOut}
+      onClick={onClick}
+    >
+      {soldOut ? (
+        "Sold out"
+      ) : (
+        <>
+          Order now · {total}
+          <ArrowRight className="transition-transform group-hover:translate-x-0.5" />
+        </>
+      )}
     </Button>
   );
 }

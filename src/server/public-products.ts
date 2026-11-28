@@ -147,39 +147,47 @@ export type ShopItem = {
 
 const onSale = and(eq(publicProductLinks.isActive, true), eq(products.isPublished, true), eq(products.status, "active"));
 
+// Card columns shared by the shop grid and "You may also like".
+const available = sql<number>`coalesce((SELECT sum(greatest(ps.on_hand - ps.reserved, 0)) FROM product_sizes ps WHERE ps.product_id = ${products.id}), 0)::int`;
+// A customer-safe, approved photo: the newest AI or hand-added model photo, else the uploaded
+// original (all re-encoded, no metadata).
+const image = sql<string | null>`(SELECT pi.thumb_key FROM product_images pi
+   WHERE pi.product_id = ${products.id} AND pi.kind IN ('ai_model', 'photo', 'original') AND pi.display_key IS NOT NULL AND pi.review = 'approved'
+   ORDER BY (pi.kind <> 'original') DESC, pi.created_at DESC, pi.variant LIMIT 1)`;
+const hoverImage = sql<string | null>`(SELECT pi.thumb_key FROM product_images pi
+   WHERE pi.product_id = ${products.id} AND pi.kind IN ('ai_model', 'photo', 'original') AND pi.display_key IS NOT NULL AND pi.review = 'approved'
+   ORDER BY (pi.kind <> 'original') DESC, pi.created_at DESC, pi.variant LIMIT 1 OFFSET 1)`;
+const sizes = sql<string[]>`coalesce((SELECT array_agg(ps.size::text ORDER BY array_position(ARRAY['XS','S','M','L','XL'], ps.size::text)) FROM product_sizes ps WHERE ps.product_id = ${products.id} AND ps.on_hand - ps.reserved > 0), '{}')`;
+const cardColumns = {
+  slug: publicProductLinks.slug,
+  name: products.name,
+  category: categories.name,
+  audience: products.audience,
+  price: products.sellingPriceMinor,
+  available,
+  sizes,
+  isNew: sql<boolean>`${products.createdAt} > now() - interval '14 days'`,
+  image,
+  hoverImage,
+};
+const toShopItem = ({ image, hoverImage, ...r }: { image: string | null; hoverImage: string | null } & Omit<ShopItem, "imageUrl" | "hoverUrl">): ShopItem => ({
+  ...r,
+  imageUrl: fileUrl(image),
+  hoverUrl: fileUrl(hoverImage),
+});
+
 export async function listShop(db: Executor, f: ShopFilters) {
   const where: SQL[] = [onSale!];
   if (f.q) where.push(ilike(products.name, `%${f.q.replace(/[\\%_]/g, (c) => "\\" + c)}%`));
   if (f.category) where.push(eq(categories.slug, f.category));
   if (f.audience) where.push(eq(products.audience, f.audience));
 
-  const available = sql<number>`coalesce((SELECT sum(greatest(ps.on_hand - ps.reserved, 0)) FROM product_sizes ps WHERE ps.product_id = ${products.id}), 0)::int`;
-  // A customer-safe, approved photo: the newest AI or hand-added model photo, else the uploaded
-  // original (all re-encoded, no metadata).
-  const image = sql<string | null>`(SELECT pi.thumb_key FROM product_images pi
-     WHERE pi.product_id = ${products.id} AND pi.kind IN ('ai_model', 'photo', 'original') AND pi.display_key IS NOT NULL AND pi.review = 'approved'
-     ORDER BY (pi.kind <> 'original') DESC, pi.created_at DESC, pi.variant LIMIT 1)`;
-  const hoverImage = sql<string | null>`(SELECT pi.thumb_key FROM product_images pi
-     WHERE pi.product_id = ${products.id} AND pi.kind IN ('ai_model', 'photo', 'original') AND pi.display_key IS NOT NULL AND pi.review = 'approved'
-     ORDER BY (pi.kind <> 'original') DESC, pi.created_at DESC, pi.variant LIMIT 1 OFFSET 1)`;
-  const sizes = sql<string[]>`coalesce((SELECT array_agg(ps.size::text ORDER BY array_position(ARRAY['XS','S','M','L','XL'], ps.size::text)) FROM product_sizes ps WHERE ps.product_id = ${products.id} AND ps.on_hand - ps.reserved > 0), '{}')`;
   const order =
     f.sort === "price-asc" ? asc(products.sellingPriceMinor) : f.sort === "price-desc" ? desc(products.sellingPriceMinor) : desc(products.createdAt);
 
   const base = () =>
     db
-      .select({
-        slug: publicProductLinks.slug,
-        name: products.name,
-        category: categories.name,
-        audience: products.audience,
-        price: products.sellingPriceMinor,
-        available,
-        sizes,
-        isNew: sql<boolean>`${products.createdAt} > now() - interval '14 days'`,
-        image,
-        hoverImage,
-      })
+      .select(cardColumns)
       .from(publicProductLinks)
       .innerJoin(products, eq(products.id, publicProductLinks.productId))
       .leftJoin(categories, eq(categories.id, products.categoryId))
@@ -210,7 +218,7 @@ export async function listShop(db: Executor, f: ShopFilters) {
   ]);
 
   return {
-    items: rows.map(({ image, hoverImage, ...r }): ShopItem => ({ ...r, imageUrl: fileUrl(image), hoverUrl: fileUrl(hoverImage) })),
+    items: rows.map(toShopItem),
     total,
     pages: Math.max(1, Math.ceil(total / SHOP_PAGE_SIZE)),
     categories: cats.map((c) => ({ name: c.name, slug: c.slug, count: c.n })),
@@ -218,4 +226,19 @@ export async function listShop(db: Executor, f: ShopFilters) {
     brand: settings.brandName,
     tagline: settings.brandTagline,
   };
+}
+
+/** Up to four other pieces for "You may also like": same category first, then the same group; in-stock first. */
+export async function relatedProducts(db: Executor, p: Pick<PublicProduct, "slug" | "category" | "audience">, limit = 4): Promise<ShopItem[]> {
+  // Postgres refuses a bare constant in ORDER BY, so with no category the sort compares to an empty name.
+  const sameCategory = sql`(coalesce(${categories.name}, '') = ${p.category ?? ""})`;
+  const rows = await db
+    .select(cardColumns)
+    .from(publicProductLinks)
+    .innerJoin(products, eq(products.id, publicProductLinks.productId))
+    .leftJoin(categories, eq(categories.id, products.categoryId))
+    .where(and(onSale, sql`upper(${publicProductLinks.slug}) <> upper(${p.slug})`))
+    .orderBy(sql`(${available} = 0)`, desc(sameCategory), desc(sql`(${products.audience} = ${p.audience})`), desc(products.createdAt))
+    .limit(limit);
+  return rows.map(toShopItem);
 }
