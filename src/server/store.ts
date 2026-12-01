@@ -5,13 +5,13 @@ import { categories, productImages, products, productSizes, publicProductLinks }
 import { getSettings } from "./settings";
 import { fileUrl } from "./storage";
 
-/** One piece on a 3D store rail. Only what a customer may see. */
+/** One piece in the store (the Atelier). Only what a customer may see. */
 export type StoreItem = {
   slug: string;
   name: string;
   price: number;
   audience: Audience;
-  /** The garment cut out on a transparent background, when the AI has made one (big copy and rail-size copy). */
+  /** The garment cut out on a transparent background, when the AI has made one (big copy and arch-size copy). */
   cutoutUrl: string | null;
   cutoutThumbUrl: string | null;
   /** The usual product photo: shown framed when there is no cut-out, and in the product view. */
@@ -20,10 +20,20 @@ export type StoreItem = {
   sizes: { size: Size; available: number }[];
 };
 
-/** A wall section in the store: one per category, plus "More pieces" for the rest. */
+/** A room in the store: one per category, plus "More pieces" for the rest. */
 export type StoreSection = { key: string; title: string; items: StoreItem[] };
 
-/** Everything the 3D store shows: in-stock, published products grouped by category (biggest first). */
+/**
+ * The store shows each piece alone, as its clean AI cut-out, never a photo with its background.
+ * Pieces still waiting for their cut-out stay in the shop until the AI has made it; only while no
+ * piece has one yet does the store fall back to photos, so it is never empty.
+ */
+export function cutoutsOnly(sections: StoreSection[]): StoreSection[] {
+  if (!sections.some((s) => s.items.some((i) => i.cutoutUrl))) return sections;
+  return sections.map((s) => ({ ...s, items: s.items.filter((i) => i.cutoutUrl) })).filter((s) => s.items.length > 0);
+}
+
+/** Everything the store shows: in-stock, published products grouped by category (biggest first). */
 export async function storeSections(db: Executor) {
   const settings = await getSettings(db);
   // Each returns "display|thumb" so one subquery gives both copies.

@@ -3,7 +3,8 @@ import sharp from "sharp";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { composeMarketingCard } from "@/server/ai/compose";
 import { PermanentAIError, setImageProviderForTests, type ImageProvider } from "@/server/ai/provider";
-import { claimNextJob, retryDelayMs, runWorker } from "@/server/ai/worker";
+import { enqueueMissingCutouts, productsMissingCutout } from "@/server/ai/jobs";
+import { claimNextJob, retryDelayMs, runWorker, worstCaseJobMs } from "@/server/ai/worker";
 import { aiGenerationJobs, notifications, productImages } from "@/server/db/schema";
 import { createProduct } from "@/server/products";
 import { db, productInput, resetDb, seedUsers, testDb, testImage } from "./helpers";
@@ -106,6 +107,33 @@ describe("AI generation worker", () => {
     expect(retryDelayMs(1)).toBe(30_000);
     expect(retryDelayMs(2)).toBe(120_000);
     expect(retryDelayMs(3)).toBe(480_000);
+  });
+});
+
+describe("store cut-outs", () => {
+  it("the daily run skips products whose cut-out failed this week; the admin button does not", async () => {
+    setImageProviderForTests(stub(() => "ok"));
+    const a = await createProduct(db, ids.staffId, productInput(), await testImage());
+    const b = await createProduct(db, ids.staffId, productInput(), await testImage());
+    await db.delete(aiGenerationJobs);
+    await db.insert(aiGenerationJobs).values({ productId: b.id, mode: "cutout", status: "failed", maxAttempts: 3 });
+
+    const daily = (await productsMissingCutout(db, { skipRecentFailures: true })).map((p) => p.id);
+    expect(daily).toContain(a.id);
+    expect(daily).not.toContain(b.id);
+    expect((await productsMissingCutout(db)).map((p) => p.id)).toEqual(expect.arrayContaining([a.id, b.id]));
+    expect(await enqueueMissingCutouts(db, null, { skipRecentFailures: true })).toBe(1);
+  });
+
+  it("fits several cut-out jobs into a short time limit (one picture each, not a full set)", async () => {
+    expect(worstCaseJobMs("cutout")).toBeLessThan(worstCaseJobMs("full"));
+    setImageProviderForTests(stub(() => "ok"));
+    for (let i = 0; i < 3; i++) await createProduct(db, ids.staffId, productInput(), await testImage());
+    await db.delete(aiGenerationJobs);
+    expect(await enqueueMissingCutouts(db, null)).toBe(3);
+    // Room for a cut-out but not for a full job: all three cut-outs still run.
+    const res = await runWorker({ db, mustFinishBy: Date.now() + worstCaseJobMs("cutout") + 20_000 });
+    expect(res.processed).toBe(3);
   });
 });
 

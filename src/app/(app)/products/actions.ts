@@ -147,18 +147,18 @@ export async function regenerateImagesAction(input: unknown) {
   });
 }
 
-/** Queues a 3D-store cut-out for every active product that has none yet, and starts working through them. */
+/** Queues a store cut-out for every active product that has none yet, and starts working through them. */
 export async function makeStoreCutoutsAction() {
   return runAction(async () => {
     const user = await requirePermission("ai.regenerate");
-    if (!providerConfigured("cloudflare")) throw new AppError("3D store cut-outs need the Cloudflare AI keys on the server.", "VALIDATION");
+    if (!providerConfigured("cloudflare")) throw new AppError("store cut-outs need the Cloudflare AI keys on the server.", "VALIDATION");
     const queued = await db.transaction(async (tx) => {
       const n = await enqueueMissingCutouts(tx, user.id);
       if (n) await logActivity(tx, { userId: user.id, action: "ai.regenerate_requested", entityType: "product", metadata: { cutouts: n } });
       return n;
     });
     // About 30 s per cut-out: one request works through several; the rest follow on the next run.
-    if (queued) after(() => kickWorker(8));
+    if (queued) after(() => kickWorker(40));
     revalidatePath("/ai-images");
     return { queued };
   });

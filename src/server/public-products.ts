@@ -55,7 +55,7 @@ export async function getPublicProduct(db: Executor, slug: string): Promise<Publ
     db
       .select({ kind: productImages.kind, key: sql<string | null>`CASE WHEN ${productImages.kind} = 'marketing' THEN ${productImages.storageKey} ELSE ${productImages.displayKey} END`, width: productImages.width, height: productImages.height, variant: productImages.variant, createdAt: productImages.createdAt })
       .from(productImages)
-      // Customers only ever see photos the team has approved. Cut-outs are for the 3D store only.
+      // Customers only ever see photos the team has approved. Cut-outs are for the store (the Atelier) only.
       .where(and(eq(productImages.productId, row.productId), eq(productImages.review, "approved"), ne(productImages.kind, "cutout"))),
     getSettings(db),
   ]);

@@ -3,13 +3,14 @@ import type { Audience } from "@/lib/sizes";
 import { providerConfigured, providerOverride, type GeneratedImage, type ImageProvider } from "./provider";
 
 /**
- * Prompt for the 3D store: the garment alone, with real volume (an invisible "ghost" mannequin),
- * on flat white so the background can be cut away and the piece can hang on a store rail.
+ * Prompt for the store: the garment alone, with real volume (an invisible "ghost" mannequin),
+ * on flat white so the background can be cut away and the piece can float in its arch.
  */
 export function buildCutoutPrompt(p: { name: string; description: string; audience: Audience; category?: string | null }) {
   return [
     "Create a photorealistic 3D product render of the exact clothing item shown in the reference image, displayed alone on an invisible ghost mannequin.",
     `The item: ${p.name}${p.category ? ` (${p.category})` : ""}. ${p.description}`,
+    "The reference may show the garment worn by people, from several angles, or with price tags and logos around it: use it only to learn the garment, and show exactly ONE garment, seen from the front.",
     "Reproduce the garment faithfully: the exact colours, fabric texture, cut, stitching, prints, logos and any text on it. Do not redesign or recolour it.",
     "Front view, the whole garment visible with natural volume, soft folds and realistic fabric depth, centred with empty space around it.",
     "Background: plain pure white (#FFFFFF), completely flat and empty. Soft even studio lighting from the front.",
@@ -18,9 +19,9 @@ export function buildCutoutPrompt(p: { name: string; description: string; audien
 }
 
 /**
- * Cuts the white background away: every near-white pixel connected to the edge of the picture
- * becomes transparent (white parts inside the garment stay), the border gets a soft one-pixel
- * fade, and the result is trimmed to the garment. Returns null when the picture does not look
+ * Cuts the white (or plain light) background away: every backdrop-coloured pixel connected to the
+ * edge of the picture becomes transparent (white parts inside the garment stay), the border gets
+ * a soft one-pixel fade, and the result is trimmed to the garment. Returns null when the picture does not look
  * like a garment on white (almost nothing or almost everything removed).
  */
 export async function cutOutWhiteBackground(input: Buffer): Promise<Buffer | null> {
@@ -28,10 +29,25 @@ export async function cutOutWhiteBackground(input: Buffer): Promise<Buffer | nul
   const { width: w, height: h } = info;
   const px = new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
 
-  // "White enough": bright and almost colourless. A little room for JPEG noise and soft light.
+  // The backdrop colour: the middle value of the picture's edge. The AI is asked for pure white
+  // but often gives off-white or light grey, sometimes with a soft gradient.
+  const edge: number[] = [];
+  for (let x = 0; x < w; x += 4) edge.push(x * 4, ((h - 1) * w + x) * 4);
+  for (let y = 0; y < h; y += 4) edge.push(y * w * 4, (y * w + w - 1) * 4);
+  const mid = (c: number) => {
+    const v = edge.map((i) => px[i + c]).sort((p, q) => p - q);
+    return v[v.length >> 1];
+  };
+  const backdrop = [mid(0), mid(1), mid(2)];
+  const lightBackdrop = Math.min(...backdrop) >= 175 && Math.max(...backdrop) - Math.min(...backdrop) <= 20;
+
+  // "Backdrop": near white, or (on a light plain backdrop) close to its colour. Almost colourless
+  // either way, with a little room for JPEG noise and soft light.
   const whiteish = (i: number) => {
     const r = px[i], g = px[i + 1], b = px[i + 2];
-    return Math.min(r, g, b) >= 228 && Math.max(r, g, b) - Math.min(r, g, b) <= 18;
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 18) return false;
+    if (Math.min(r, g, b) >= 228) return true;
+    return lightBackdrop && Math.abs(r - backdrop[0]) + Math.abs(g - backdrop[1]) + Math.abs(b - backdrop[2]) <= 36;
   };
 
   const bg = new Uint8Array(w * h);
@@ -63,6 +79,33 @@ export async function cutOutWhiteBackground(input: Buffer): Promise<Buffer | nul
 
   const removed = tail / (w * h);
   if (removed < 0.15 || removed > 0.97) return null;
+
+  // Keep the garment only: small islands apart from it (a stray logo badge, a speck of dust the
+  // AI added) go too. Islands at least a fifth the size of the biggest stay (a pair of socks).
+  const island = new Int32Array(w * h).fill(-1);
+  const sizes: number[] = [];
+  for (let start = 0; start < w * h; start++) {
+    if (bg[start] || island[start] >= 0) continue;
+    const id = sizes.length;
+    let count = 0;
+    head = tail = 0;
+    island[start] = id;
+    queue[tail++] = start;
+    while (head < tail) {
+      const n = queue[head++];
+      count++;
+      const x = n % w, y = (n - x) / w;
+      for (const m of [x > 0 ? n - 1 : -1, x < w - 1 ? n + 1 : -1, y > 0 ? n - w : -1, y < h - 1 ? n + w : -1]) {
+        if (m >= 0 && !bg[m] && island[m] < 0) {
+          island[m] = id;
+          queue[tail++] = m;
+        }
+      }
+    }
+    sizes.push(count);
+  }
+  const biggest = sizes.reduce((a, b) => Math.max(a, b), 0);
+  for (let n = 0; n < w * h; n++) if (!bg[n] && sizes[island[n]] < biggest / 5) bg[n] = 1;
 
   let minX = w, minY = h, maxX = -1, maxY = -1;
   for (let y = 0; y < h; y++) {

@@ -58,13 +58,13 @@ export default async function AiImagesPage({ searchParams }: { searchParams: Pro
       {can(user.role, "ai.regenerate") && (
         <div className="mb-4 flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="font-medium">3D store cut-outs</p>
+            <p className="font-medium">Store cut-outs</p>
             <p className="text-sm text-muted-foreground">
               {products.length - missingCutouts.length} of {products.length} products have a cut-out for the{" "}
               <Link href="/store" className="underline underline-offset-4" target="_blank">
-                3D store
+                store
               </Link>
-              . New products get one automatically; this makes the missing ones (about 30 s each, free within the daily allowance).
+              : the piece alone, made by AI from its photo. The missing ones are made every morning within the free daily allowance; this button makes them now.
             </p>
           </div>
           <StoreCutoutsButton missing={missingCutouts.length} />

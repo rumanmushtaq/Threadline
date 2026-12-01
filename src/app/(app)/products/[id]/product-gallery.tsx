@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 type Img = { id: string; kind: "original" | "ai_model" | "marketing" | "photo" | "cutout"; review: "pending" | "approved" | "hidden"; url: string; originalUrl: string; thumbUrl: string; variant: number };
 type Job = { status: "pending" | "processing" | "completed" | "failed"; attempts: number; maxAttempts: number; lastError: string | null } | null;
 
-const KIND_LABEL = { original: "Original", ai_model: "AI photo", marketing: "Marketing card", photo: "Added photo", cutout: "3D store cut-out" } as const;
+const KIND_LABEL = { original: "Original", ai_model: "AI photo", marketing: "Marketing card", photo: "Added photo", cutout: "Store cut-out" } as const;
 const REVIEW_NOTE = { pending: "Waiting for check", hidden: "Hidden from customers", approved: null } as const;
 
 export function ProductGallery({ images, job }: { images: Img[]; job: Job }) {

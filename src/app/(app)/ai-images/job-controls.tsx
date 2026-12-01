@@ -61,7 +61,7 @@ export function JobRetryButton({ productId, label }: { productId: string; label:
   );
 }
 
-/** "Make 3D store cut-outs": queues one for every product still missing it. */
+/** "Make missing cut-outs": queues one for every product still missing it. */
 export function StoreCutoutsButton({ missing }: { missing: number }) {
   const router = useRouter();
   const [pending, start] = useTransition();

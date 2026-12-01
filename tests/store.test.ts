@@ -1,46 +1,9 @@
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
-import { layoutStore, WALLS } from "@/app/(public)/store/store-layout";
 import { cutOutWhiteBackground } from "@/server/ai/cutout";
-import type { StoreItem, StoreSection } from "@/server/store";
+import { cutoutsOnly, type StoreItem } from "@/server/store";
 
-const item = (slug: string): StoreItem => ({
-  slug,
-  name: slug,
-  price: 100000,
-  audience: "adult",
-  cutoutUrl: null,
-  cutoutThumbUrl: null,
-  photoUrl: null,
-  photoThumbUrl: null,
-  sizes: [{ size: "M", available: 1 }],
-});
-const section = (title: string, n: number): StoreSection => ({ key: title, title, items: Array.from({ length: n }, (_, i) => item(`${title}-${i}`)) });
-
-describe("3D store layout", () => {
-  it("hangs shirts on the back wall, trousers on the right and the rest on the side walls", () => {
-    const { items, signs } = layoutStore([section("Trousers", 4), section("Caps", 2), section("Shirts", 5)]);
-    const wallOf = (title: string) => new Set(items.filter((p) => p.item.slug.startsWith(title)).map((p) => p.wall));
-    expect(wallOf("Shirts")).toEqual(new Set(["back"]));
-    expect(wallOf("Trousers")).toEqual(new Set(["right"]));
-    expect(wallOf("Caps")).toEqual(new Set(["left"]));
-    expect(signs.map((s) => s.title).sort()).toEqual(["Caps", "Shirts", "Trousers"]);
-  });
-
-  it("places every piece once, inside its wall, and spills a big category onto the next wall", () => {
-    const sections = [section("Hoodies & Sweatshirts", 40), section("Shirts", 7), section("Trousers", 4), section("Jackets", 1)];
-    const { items } = layoutStore(sections);
-    expect(items).toHaveLength(52);
-    expect(new Set(items.map((p) => p.item.slug)).size).toBe(52);
-    for (const p of items) expect(Math.abs(p.along)).toBeLessThanOrEqual(WALLS[p.wall].length / 2);
-    // No two pieces share a spot on the same rail.
-    const spots = items.map((p) => `${p.wall}:${p.row}:${p.along.toFixed(3)}`);
-    expect(new Set(spots).size).toBe(spots.length);
-    expect(new Set(items.filter((p) => p.item.slug.startsWith("Hoodies")).map((p) => p.wall)).size).toBeGreaterThan(1);
-  });
-});
-
-describe("3D store cut-outs", () => {
+describe("store cut-outs", () => {
   it("removes the white around a garment, keeps white inside it, and trims to the garment", async () => {
     // A navy "shirt" with a white logo patch, on white.
     const shirt = await sharp({ create: { width: 400, height: 500, channels: 3, background: "#ffffff" } })
@@ -62,10 +25,63 @@ describe("3D store cut-outs", () => {
     expect(alpha(patchX, patchY)).toBe(255); // the white logo inside the shirt stays
   });
 
+  it("drops small specks apart from the garment, such as a stray logo badge", async () => {
+    const shirt = await sharp({ create: { width: 400, height: 500, channels: 3, background: "#ffffff" } })
+      .composite([
+        { input: await sharp({ create: { width: 200, height: 260, channels: 3, background: "#1d2a5c" } }).png().toBuffer(), left: 100, top: 120 },
+        { input: await sharp({ create: { width: 24, height: 14, channels: 3, background: "#444444" } }).png().toBuffer(), left: 20, top: 460 },
+      ])
+      .png()
+      .toBuffer();
+    const { info } = await sharp((await cutOutWhiteBackground(shirt))!).raw().toBuffer({ resolveWithObject: true });
+    // Trimmed to the shirt alone: the badge in the corner would have stretched it to the edge.
+    expect(info.width).toBeLessThan(230);
+    expect(info.height).toBeLessThan(290);
+  });
+
+  it("also cuts an off-white or light grey backdrop with a soft gradient", async () => {
+    const gradient = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ececec"/><stop offset="1" stop-color="#dcdcdc"/></linearGradient></defs><rect width="400" height="500" fill="url(#g)"/><rect x="100" y="120" width="200" height="260" fill="#8a1c2b"/></svg>`,
+    );
+    const png = await cutOutWhiteBackground(await sharp(gradient).png().toBuffer());
+    expect(png).not.toBeNull();
+    const { data, info } = await sharp(png!).raw().toBuffer({ resolveWithObject: true });
+    expect(info.width).toBeLessThan(230);
+    expect(data[3]).toBe(0); // corner is see-through
+  });
+
   it("refuses pictures that are not a garment on white", async () => {
     const allWhite = await sharp({ create: { width: 300, height: 300, channels: 3, background: "#ffffff" } }).png().toBuffer();
     const noWhite = await sharp({ create: { width: 300, height: 300, channels: 3, background: "#335577" } }).png().toBuffer();
     expect(await cutOutWhiteBackground(allWhite)).toBeNull();
     expect(await cutOutWhiteBackground(noWhite)).toBeNull();
+  });
+});
+
+describe("store pieces", () => {
+  const piece = (slug: string, cutout: boolean): StoreItem => ({
+    slug,
+    name: slug,
+    price: 100000,
+    audience: "adult",
+    cutoutUrl: cutout ? `/c/${slug}.png` : null,
+    cutoutThumbUrl: null,
+    photoUrl: `/p/${slug}.webp`,
+    photoThumbUrl: null,
+    sizes: [{ size: "M", available: 1 }],
+  });
+
+  it("shows only pieces with a clean cut-out, and drops rooms left empty", () => {
+    const out = cutoutsOnly([
+      { key: "shirts", title: "Shirts", items: [piece("a", true), piece("b", false)] },
+      { key: "caps", title: "Caps", items: [piece("c", false)] },
+    ]);
+    expect(out.map((s) => s.key)).toEqual(["shirts"]);
+    expect(out[0].items.map((i) => i.slug)).toEqual(["a"]);
+  });
+
+  it("falls back to photos while no piece has a cut-out yet", () => {
+    const sections = [{ key: "caps", title: "Caps", items: [piece("c", false)] }];
+    expect(cutoutsOnly(sections)).toBe(sections);
   });
 });

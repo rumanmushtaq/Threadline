@@ -131,7 +131,7 @@ async function processJob(db: Database, job: Job) {
       rows.push({ productId: product.id, kind: "marketing", jobId: job.id, variant: i, ...marketing });
     }
 
-    // The garment alone, cut out, for the 3D store. Extra: if the AI refuses or the cut is not
+    // The garment alone, cut out, for the store. Extra: if the AI refuses or the cut is not
     // clean, the job still succeeds and the store shows the product photo instead.
     try {
       const cutter = await cutoutProvider();
@@ -142,7 +142,7 @@ async function processJob(db: Database, job: Job) {
         rows.push({ productId: product.id, kind: "cutout", jobId: job.id, variant: 0, ...cut });
       }
     } catch (err) {
-      console.warn(`[ai] 3D store cut-out skipped for ${product.sku}:`, (err as Error).message);
+      console.warn(`[ai] store cut-out skipped for ${product.sku}:`, (err as Error).message);
     }
 
     await db.transaction(async (tx) => {
@@ -175,7 +175,7 @@ async function processJob(db: Database, job: Job) {
   }
 }
 
-/** Cut-out-only job: the garment alone for the 3D store, nothing else. */
+/** Cut-out-only job: the garment alone for the store, nothing else. */
 async function processCutoutJob(
   db: Database,
   job: Job,
@@ -184,7 +184,7 @@ async function processCutoutJob(
   folder: string,
 ) {
   const cutter = await cutoutProvider();
-  if (!cutter) throw new PermanentAIError("3D store cut-outs need the Cloudflare AI keys (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN).");
+  if (!cutter) throw new PermanentAIError("store cut-outs need the Cloudflare AI keys (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN).");
   const out = await makeCutout(cutter, source, product);
   if (!out) throw new PermanentAIError("The AI picture could not be cut out cleanly. The store shows the product photo instead.");
   const cut = await storeImage(`${folder}/cutout`, out.png, { contentType: "image/png", logo: null });
@@ -294,8 +294,20 @@ export async function failAbandonedJobs(db: Database) {
 }
 
 /** Worst case for one job: every provider call hitting its timeout, plus storage and composing. */
-export function worstCaseJobMs() {
-  return aiVariations() * PROVIDER_TIMEOUT_MS + 30_000;
+export function worstCaseJobMs(mode: "full" | "cutout" = "full") {
+  return (mode === "cutout" ? 1 : aiVariations()) * PROVIDER_TIMEOUT_MS + 30_000;
+}
+
+/** The mode of the job the worker would claim next (cut-outs are one picture, so they fit a short time limit). */
+async function nextJobMode(db: Database): Promise<"full" | "cutout" | null> {
+  const [next] = await db
+    .select({ mode: aiGenerationJobs.mode })
+    .from(aiGenerationJobs)
+    .where(sql`(${aiGenerationJobs.status} = 'pending' AND ${aiGenerationJobs.runAfter} <= now())
+      OR (${aiGenerationJobs.status} = 'processing' AND ${aiGenerationJobs.lockedUntil} < now() AND ${aiGenerationJobs.attempts} < ${aiGenerationJobs.maxAttempts})`)
+    .orderBy(aiGenerationJobs.runAfter)
+    .limit(1);
+  return next ? (next.mode === "cutout" ? "cutout" : "full") : null;
 }
 
 /**
@@ -307,7 +319,11 @@ export async function runWorker(opts: { db?: Database; maxJobs?: number; mustFin
   const db = opts.db ?? defaultDb;
   const maxJobs = opts.maxJobs ?? 10;
   let processed = 0;
-  while (processed < maxJobs && (!opts.mustFinishBy || Date.now() + worstCaseJobMs() < opts.mustFinishBy)) {
+  while (processed < maxJobs) {
+    if (opts.mustFinishBy) {
+      const mode = await nextJobMode(db);
+      if (!mode || Date.now() + worstCaseJobMs(mode) >= opts.mustFinishBy) break;
+    }
     const job = await claimNextJob(db);
     if (!job) break;
     processed++;
