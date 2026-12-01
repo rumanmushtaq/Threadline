@@ -1,9 +1,10 @@
-import { and, asc, count, desc, eq, ilike, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, ne, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { AUDIENCES, sortSizes, type Audience, type Size } from "@/lib/sizes";
 import type { Executor } from "./db";
 import { categories, productImages, products, productSizes, publicProductLinks } from "./db/schema";
 import { getSettings } from "./settings";
+import type { SoldOutMode } from "./settings-schema";
 import { fileUrl } from "./storage";
 
 /** Exactly what a customer may see. No costs, margins, users or internal ids. */
@@ -20,7 +21,7 @@ export type PublicProduct = {
   tagline: string | null;
   maxOrderQuantity: number;
   sizes: { size: Size; available: number }[];
-  images: { kind: "marketing" | "ai_model" | "photo" | "original"; url: string; width: number | null; height: number | null }[];
+  images: { kind: "marketing" | "ai_model" | "photo" | "original" | "cutout"; url: string; width: number | null; height: number | null }[];
 };
 
 export async function getPublicProduct(db: Executor, slug: string): Promise<PublicProduct | null> {
@@ -54,13 +55,13 @@ export async function getPublicProduct(db: Executor, slug: string): Promise<Publ
     db
       .select({ kind: productImages.kind, key: sql<string | null>`CASE WHEN ${productImages.kind} = 'marketing' THEN ${productImages.storageKey} ELSE ${productImages.displayKey} END`, width: productImages.width, height: productImages.height, variant: productImages.variant, createdAt: productImages.createdAt })
       .from(productImages)
-      // Customers only ever see photos the team has approved.
-      .where(and(eq(productImages.productId, row.productId), eq(productImages.review, "approved"))),
+      // Customers only ever see photos the team has approved. Cut-outs are for the 3D store only.
+      .where(and(eq(productImages.productId, row.productId), eq(productImages.review, "approved"), ne(productImages.kind, "cutout"))),
     getSettings(db),
   ]);
 
   // Newest AI set first (marketing cards, then model photos and hand-added photos), the original last.
-  const rank = { marketing: 0, ai_model: 1, photo: 1, original: 2 } as const;
+  const rank = { marketing: 0, ai_model: 1, photo: 1, original: 2, cutout: 3 } as const;
   const sorted = images.sort((a, b) => rank[a.kind] - rank[b.kind] || b.createdAt.getTime() - a.createdAt.getTime() || a.variant - b.variant);
 
   return {
@@ -141,6 +142,8 @@ export type ShopItem = {
   /** Listed in the last 14 days. */
   isNew: boolean;
   imageUrl: string | null;
+  /** True when the card photo is an AI model shot (already framed on the person, so no zoom). */
+  aiPhoto: boolean;
   /** A second approved photo, shown when the card is hovered. */
   hoverUrl: string | null;
 };
@@ -167,6 +170,9 @@ const cardColumns = {
   available,
   sizes,
   isNew: sql<boolean>`${products.createdAt} > now() - interval '14 days'`,
+  aiPhoto: sql<boolean>`coalesce((SELECT pi.kind = 'ai_model' FROM product_images pi
+     WHERE pi.product_id = ${products.id} AND pi.kind IN ('ai_model', 'photo', 'original') AND pi.display_key IS NOT NULL AND pi.review = 'approved'
+     ORDER BY (pi.kind <> 'original') DESC, pi.created_at DESC, pi.variant LIMIT 1), false)`,
   image,
   hoverImage,
 };
@@ -177,7 +183,10 @@ const toShopItem = ({ image, hoverImage, ...r }: { image: string | null; hoverIm
 });
 
 export async function listShop(db: Executor, f: ShopFilters) {
+  const settings = await getSettings(db);
+  const mode = settings.shopSoldOut as SoldOutMode;
   const where: SQL[] = [onSale!];
+  if (mode === "hide") where.push(sql`${available} > 0`);
   if (f.q) where.push(ilike(products.name, `%${f.q.replace(/[\\%_]/g, (c) => "\\" + c)}%`));
   if (f.category) where.push(eq(categories.slug, f.category));
   if (f.audience) where.push(eq(products.audience, f.audience));
@@ -193,10 +202,10 @@ export async function listShop(db: Executor, f: ShopFilters) {
       .leftJoin(categories, eq(categories.id, products.categoryId))
       .where(and(...where));
 
-  const [rows, [{ total }], cats, settings] = await Promise.all([
+  const [rows, [{ total }], cats] = await Promise.all([
     base()
-      // Sold-out items go last, so the first screen shows what can be ordered.
-      .orderBy(sql`(${available} = 0)`, order, desc(products.id))
+      // "last" (the default): sold-out items go after everything in stock, so the first screen shows what can be ordered.
+      .orderBy(...(mode === "last" ? [sql`(${available} = 0)`] : []), order, desc(products.id))
       .limit(SHOP_PAGE_SIZE)
       .offset((f.page - 1) * SHOP_PAGE_SIZE),
     db
@@ -211,10 +220,9 @@ export async function listShop(db: Executor, f: ShopFilters) {
       .from(publicProductLinks)
       .innerJoin(products, eq(products.id, publicProductLinks.productId))
       .innerJoin(categories, eq(categories.id, products.categoryId))
-      .where(and(onSale, eq(categories.isActive, true)))
+      .where(and(onSale, eq(categories.isActive, true), mode === "hide" ? sql`${available} > 0` : undefined))
       .groupBy(categories.name, categories.slug)
       .orderBy(asc(categories.name)),
-    getSettings(db),
   ]);
 
   return {
@@ -230,6 +238,7 @@ export async function listShop(db: Executor, f: ShopFilters) {
 
 /** Up to four other pieces for "You may also like": same category first, then the same group; in-stock first. */
 export async function relatedProducts(db: Executor, p: Pick<PublicProduct, "slug" | "category" | "audience">, limit = 4): Promise<ShopItem[]> {
+  const hide = (await getSettings(db)).shopSoldOut === "hide";
   // Postgres refuses a bare constant in ORDER BY, so with no category the sort compares to an empty name.
   const sameCategory = sql`(coalesce(${categories.name}, '') = ${p.category ?? ""})`;
   const rows = await db
@@ -237,8 +246,18 @@ export async function relatedProducts(db: Executor, p: Pick<PublicProduct, "slug
     .from(publicProductLinks)
     .innerJoin(products, eq(products.id, publicProductLinks.productId))
     .leftJoin(categories, eq(categories.id, products.categoryId))
-    .where(and(onSale, sql`upper(${publicProductLinks.slug}) <> upper(${p.slug})`))
+    .where(and(onSale, sql`upper(${publicProductLinks.slug}) <> upper(${p.slug})`, hide ? sql`${available} > 0` : undefined))
     .orderBy(sql`(${available} = 0)`, desc(sameCategory), desc(sql`(${products.audience} = ${p.audience})`), desc(products.createdAt))
     .limit(limit);
   return rows.map(toShopItem);
+}
+
+/** On-sale products with nothing left, for the shop setting's hint in admin. */
+export async function soldOutCount(db: Executor) {
+  const [{ n }] = await db
+    .select({ n: count() })
+    .from(publicProductLinks)
+    .innerJoin(products, eq(products.id, publicProductLinks.productId))
+    .where(and(onSale, sql`${available} = 0`));
+  return n;
 }

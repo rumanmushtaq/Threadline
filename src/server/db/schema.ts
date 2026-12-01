@@ -27,7 +27,8 @@ export const audienceEnum = pgEnum("audience", ["kids", "youth", "adult"]);
 export const sizeEnum = pgEnum("size", ["XS", "S", "M", "L", "XL"]);
 export const productStatusEnum = pgEnum("product_status", ["active", "archived"]);
 // "photo": extra photos the team uploads by hand (model shots, details) while AI photos are not set up.
-export const imageKindEnum = pgEnum("image_kind", ["original", "ai_model", "marketing", "photo"]);
+// "cutout": the garment alone on a transparent background, made by AI for the 3D store.
+export const imageKindEnum = pgEnum("image_kind", ["original", "ai_model", "marketing", "photo", "cutout"]);
 // Customers only see approved photos. Hand-uploaded photos start "pending" until an admin checks them.
 export const imageReviewEnum = pgEnum("image_review", ["pending", "approved", "hidden"]);
 export const inventoryTxnTypeEnum = pgEnum("inventory_txn_type", [
@@ -190,6 +191,8 @@ export const aiGenerationJobs = pgTable(
     provider: varchar("provider", { length: 30 }),
     // Provider chosen when regenerating (e.g. the paid one); null = AI_IMAGE_PROVIDER.
     requestedProvider: varchar("requested_provider", { length: 30 }),
+    // "full": AI photos + marketing cards + the 3D-store cut-out. "cutout": the cut-out only.
+    mode: varchar("mode", { length: 10 }).notNull().default("full"),
     attempts: integer("attempts").notNull().default(0),
     maxAttempts: integer("max_attempts").notNull().default(3),
     runAfter: timestamp("run_after", { withTimezone: true }).notNull().defaultNow(),
@@ -547,6 +550,8 @@ export const settings = pgTable(
     // The brand logo stamped on the copies customers see (originals stay clean).
     photoLogo: boolean("photo_logo").notNull().default(true),
     photoLogoCorner: varchar("photo_logo_corner", { length: 12 }).notNull().default("bottom-right"),
+    // Customer shop: sold-out products shown after the in-stock ones ("last"), mixed in ("mixed") or hidden ("hide").
+    shopSoldOut: varchar("shop_sold_out", { length: 8 }).notNull().default("last"),
     updatedAt: updatedAt(),
   },
   (t) => [check("settings_singleton", sql`${t.id} = 1`)],

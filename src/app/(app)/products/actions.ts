@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { productInputSchema, productUpdateSchema } from "@/lib/validation/product";
 import { parseOrThrow, runAction } from "@/server/action";
-import { enqueueGeneration } from "@/server/ai/jobs";
+import { enqueueGeneration, enqueueMissingCutouts } from "@/server/ai/jobs";
 import { aiConfigured, PROVIDER_LABEL, PROVIDER_NAMES, providerConfigured } from "@/server/ai/provider";
 import { kickWorker } from "@/server/ai/worker";
 import { logActivity } from "@/server/activity";
@@ -144,5 +144,22 @@ export async function regenerateImagesAction(input: unknown) {
     revalidatePath(`/products/${id}`);
     revalidatePath("/ai-images");
     return job;
+  });
+}
+
+/** Queues a 3D-store cut-out for every active product that has none yet, and starts working through them. */
+export async function makeStoreCutoutsAction() {
+  return runAction(async () => {
+    const user = await requirePermission("ai.regenerate");
+    if (!providerConfigured("cloudflare")) throw new AppError("3D store cut-outs need the Cloudflare AI keys on the server.", "VALIDATION");
+    const queued = await db.transaction(async (tx) => {
+      const n = await enqueueMissingCutouts(tx, user.id);
+      if (n) await logActivity(tx, { userId: user.id, action: "ai.regenerate_requested", entityType: "product", metadata: { cutouts: n } });
+      return n;
+    });
+    // About 30 s per cut-out: one request works through several; the rest follow on the next run.
+    if (queued) after(() => kickWorker(8));
+    revalidatePath("/ai-images");
+    return { queued };
   });
 }

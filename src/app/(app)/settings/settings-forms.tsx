@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Check, Download, Loader2, Plus, RefreshCw } from "lucide-react";
+import { ArrowDownToLine, Check, Download, EyeOff, Loader2, Plus, RefreshCw, Shuffle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
@@ -14,7 +14,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { applyServerErrors } from "@/lib/form-errors";
-import { LOGO_CORNERS, settingsSchema } from "@/server/settings-schema";
+import { cn } from "@/lib/utils";
+import { LOGO_CORNERS, settingsSchema, type SoldOutMode } from "@/server/settings-schema";
 import { changePasswordAction, saveCategoryAction, syncLogosAction, updateSettingsAction } from "./actions";
 
 function Section({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
@@ -72,7 +73,13 @@ export function AccountSettings({ name, email }: { name: string; email: string }
 
 type SettingsValues = z.infer<typeof settingsSchema>;
 
-export function SystemSettings({ defaults }: { defaults: SettingsValues }) {
+const SOLD_OUT_OPTIONS: { value: SoldOutMode; icon: typeof EyeOff; title: string; text: string }[] = [
+  { value: "last", icon: ArrowDownToLine, title: "Show at the end", text: "Sold-out pieces stay visible after everything in stock, marked \"Sold out\"." },
+  { value: "mixed", icon: Shuffle, title: "Show in normal order", text: "Sold-out pieces stay where the sort puts them (newest, price), marked \"Sold out\"." },
+  { value: "hide", icon: EyeOff, title: "Hide from the shop", text: "Sold-out pieces disappear from the shop and \"You may also like\". Their own link still opens." },
+];
+
+export function SystemSettings({ defaults, soldOutNow }: { defaults: SettingsValues; soldOutNow: number }) {
   const router = useRouter();
   const form = useForm<SettingsValues>({ resolver: zodResolver(settingsSchema), defaultValues: defaults });
   const { errors, isSubmitting, isDirty } = form.formState;
@@ -172,6 +179,46 @@ export function SystemSettings({ defaults }: { defaults: SettingsValues }) {
             )}
           />
         </div>
+        <fieldset className="space-y-3 sm:col-span-2">
+          <legend className="text-sm font-medium">Sold-out products in the customer shop</legend>
+          <p className="text-xs text-muted-foreground">
+            {soldOutNow === 0
+              ? "No product is sold out right now."
+              : `${soldOutNow} product${soldOutNow === 1 ? " is" : "s are"} sold out right now. A product comes back on its own when you add stock.`}
+          </p>
+          <Controller
+            control={form.control}
+            name="shopSoldOut"
+            render={({ field }) => (
+              <div role="radiogroup" aria-label="Sold-out products in the customer shop" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {SOLD_OUT_OPTIONS.map((o) => {
+                  const on = field.value === o.value;
+                  return (
+                    <button
+                      key={o.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => field.onChange(o.value)}
+                      className={cn(
+                        "flex flex-col items-start gap-1.5 rounded-lg border p-3 text-left transition",
+                        on ? "border-foreground bg-accent ring-1 ring-foreground" : "hover:border-foreground/40",
+                      )}
+                    >
+                      <span className="flex w-full items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 text-sm font-medium">
+                          <o.icon className="size-4" /> {o.title}
+                        </span>
+                        {on && <Check className="size-4" />}
+                      </span>
+                      <span className="text-xs text-muted-foreground">{o.text}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          />
+        </fieldset>
         <div className="sm:col-span-2">
           <Button type="submit" disabled={isSubmitting || !isDirty}>
             {isSubmitting && <Loader2 className="animate-spin" />} Save settings

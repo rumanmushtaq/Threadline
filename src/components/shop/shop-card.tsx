@@ -1,4 +1,4 @@
-import { ArrowUpRight, Shirt } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Shirt } from "lucide-react";
 import Link from "next/link";
 import { formatMoney } from "@/lib/format";
 import { AUDIENCE_LABEL } from "@/lib/sizes";
@@ -6,98 +6,116 @@ import { cn } from "@/lib/utils";
 import type { ShopItem } from "@/server/public-products";
 
 /**
- * Shop card: the photo sits on a white plate inside a framed card (the photos are shot on white,
- * so the plate keeps them clean on the dark page). On hover the card lifts with a copper glow,
- * the photo zooms, a second photo fades in when there is one, and the Order pill turns copper.
+ * Shop card, "Noir Poster": the photo fills the card and fades to near-black at the bottom, where
+ * the name, price and sizes sit in light text. Uploaded photos are often three poses on a white
+ * sheet, so those are zoomed onto the middle pose; AI model shots are already framed and stay as
+ * they are. On hover (laptops) the card gets a copper ring and glow and an "Order now" bar slides up.
  */
 export function ShopCard({ item, currency, index }: { item: ShopItem; currency: string; index: number }) {
   const soldOut = item.available <= 0;
   const few = !soldOut && item.available <= 3;
+  const zoom = item.aiPhoto ? "group-hover:scale-[1.05]" : "scale-[1.45] group-hover:scale-[1.52]";
   return (
     <Link
       href={`/p/${item.slug}`}
       className="group block h-full rounded-[1.75rem] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background focus-visible:outline-none motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 motion-safe:fill-mode-both motion-safe:duration-500"
       style={{ animationDelay: `${Math.min(index, 12) * 50}ms` }}
     >
-      <article className="relative flex h-full flex-col rounded-[1.75rem] border bg-gradient-to-b from-card to-background p-1.5 transition-[translate,box-shadow,border-color] duration-500 ease-out group-hover:-translate-y-1.5 group-hover:border-brand/45 group-hover:shadow-[0_30px_70px_-28px_color-mix(in_oklch,var(--brand)_55%,transparent)] sm:p-2">
-        <div className="relative aspect-[4/5] overflow-hidden rounded-[1.35rem] bg-white">
-          {item.imageUrl ? (
-            <>
-              {/* eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL */}
+      <article className="relative isolate aspect-[5/8] overflow-hidden rounded-[1.75rem] border border-brand/25 bg-white transition-[translate,box-shadow,border-color] duration-500 ease-out group-hover:-translate-y-1 sm:group-hover:border-brand sm:group-hover:shadow-[0_0_0_1px_var(--brand),0_30px_70px_-20px_color-mix(in_oklch,var(--brand)_55%,transparent)]">
+        {item.imageUrl ? (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL */}
+            <img
+              src={item.imageUrl}
+              alt={item.name}
+              loading={index < 4 ? "eager" : "lazy"}
+              className={cn(
+                "absolute inset-0 size-full origin-[50%_42%] object-cover transition duration-700 ease-out",
+                zoom,
+                item.hoverUrl && !soldOut && "group-hover:opacity-0",
+                soldOut && "opacity-60 grayscale",
+              )}
+            />
+            {item.hoverUrl && !soldOut && (
+              // eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL
               <img
-                src={item.imageUrl}
-                alt={item.name}
-                loading={index < 4 ? "eager" : "lazy"}
+                src={item.hoverUrl}
+                alt=""
+                aria-hidden
+                loading="lazy"
                 className={cn(
-                  "size-full object-cover transition duration-700 ease-out group-hover:scale-[1.05]",
-                  item.hoverUrl && !soldOut && "group-hover:opacity-0",
-                  soldOut && "opacity-50 grayscale",
+                  "absolute inset-0 size-full origin-[50%_42%] object-cover opacity-0 transition duration-700 ease-out group-hover:opacity-100",
+                  !item.aiPhoto && "scale-[1.45]",
                 )}
               />
-              {item.hoverUrl && !soldOut && (
-                // eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL
-                <img
-                  src={item.hoverUrl}
-                  alt=""
-                  aria-hidden
-                  loading="lazy"
-                  className="absolute inset-0 size-full scale-[1.05] object-cover opacity-0 transition duration-700 ease-out group-hover:scale-100 group-hover:opacity-100"
-                />
-              )}
-            </>
-          ) : (
-            <div className="grid size-full place-items-center bg-gradient-to-br from-muted to-accent">
-              <Shirt className="size-10 text-muted-foreground/40" strokeWidth={1.25} />
-            </div>
-          )}
+            )}
+          </>
+        ) : (
+          <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-neutral-200 to-neutral-300">
+            <Shirt className="size-10 text-neutral-500/50" strokeWidth={1.25} />
+          </div>
+        )}
 
-          {/* One badge at most, so the photo stays clean: scarcity first, then "New in". */}
-          {few ? (
-            <span className="absolute top-2.5 left-2.5 flex items-center gap-1.5 rounded-full bg-neutral-950/85 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm backdrop-blur-md sm:top-3 sm:left-3">
-              <span className="relative flex size-1.5">
-                <span className="absolute inline-flex size-full rounded-full bg-amber-400 opacity-70 motion-safe:animate-ping" />
-                <span className="relative inline-flex size-1.5 rounded-full bg-amber-400" />
-              </span>
-              Only {item.available} left
+        {/* Near-black fade from the bottom, so the light text always reads. */}
+        <div aria-hidden className="absolute inset-0 bg-[linear-gradient(to_top,rgb(10_8_6/0.96)_0%,rgb(10_8_6/0.78)_32%,rgb(10_8_6/0)_58%)]" />
+
+        {/* One badge at most, so the photo stays clean: scarcity first, then "New in". */}
+        {few ? (
+          <span className="absolute top-2.5 left-2.5 flex items-center gap-1.5 rounded-full bg-neutral-950/75 px-2.5 py-1 text-[11px] font-semibold text-amber-200 shadow-sm backdrop-blur-md sm:top-3.5 sm:left-3.5">
+            <span className="relative flex size-1.5">
+              <span className="absolute inline-flex size-full rounded-full bg-amber-400 opacity-70 motion-safe:animate-ping" />
+              <span className="relative inline-flex size-1.5 rounded-full bg-amber-400" />
             </span>
-          ) : (
-            item.isNew &&
-            !soldOut && (
-              <span className="absolute top-2.5 left-2.5 rounded-full bg-brand px-2.5 py-1 text-[10px] font-semibold tracking-[0.16em] text-brand-foreground uppercase shadow-sm sm:top-3 sm:left-3">
-                New in
-              </span>
-            )
-          )}
+            Only {item.available} left
+          </span>
+        ) : (
+          item.isNew &&
+          !soldOut && (
+            <span className="absolute top-2.5 left-2.5 rounded-full bg-neutral-950/75 px-2.5 py-1 text-[11px] font-semibold text-amber-200 shadow-sm backdrop-blur-md sm:top-3.5 sm:left-3.5">
+              New in
+            </span>
+          )
+        )}
 
+        {/* Phone: no hover, so a small arrow marks the card as tappable. */}
+        {!soldOut && (
+          <span aria-hidden className="absolute top-2.5 right-2.5 grid size-7 place-items-center rounded-full bg-neutral-950/70 text-white backdrop-blur-md sm:hidden">
+            <ArrowUpRight className="size-3.5" />
+          </span>
+        )}
+
+        <div className="absolute inset-x-0 bottom-0 p-3 text-white sm:p-5">
           {soldOut && (
-            <span className="absolute inset-x-0 bottom-3 mx-auto w-fit rounded-full bg-neutral-950/90 px-4 py-1.5 text-[11px] font-semibold tracking-[0.18em] text-white uppercase">
+            <span className="mb-2.5 inline-block rounded-full bg-white/90 px-3 py-1 text-[10px] font-semibold tracking-[0.18em] text-neutral-950 uppercase">
               Sold out
             </span>
           )}
-        </div>
-
-        <div className="flex flex-1 flex-col gap-1.5 px-2 pt-3 pb-1.5 sm:px-2.5 sm:pt-3.5">
-          <p className="truncate text-[10px] font-semibold tracking-[0.16em] text-brand uppercase sm:text-[11px]">
+          <p className="truncate text-[9px] font-semibold tracking-[0.18em] text-brand uppercase sm:text-[11px]">
             {[item.category, AUDIENCE_LABEL[item.audience]].filter(Boolean).join(" · ")}
           </p>
-          <h2 className="line-clamp-2 min-h-[2.6em] font-display text-[15px] leading-[1.3] tracking-tight transition-colors group-hover:text-brand sm:text-lg">{item.name}</h2>
-          {!soldOut && item.sizes.length > 0 && (
-            <p className="text-[11px] text-muted-foreground sm:text-xs">
-              Sizes <span className="font-medium text-foreground/80">{item.sizes.join(" · ")}</span>
-            </p>
-          )}
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2">
-            <p className={cn("text-base font-semibold tracking-tight tabular sm:text-lg", soldOut && "text-muted-foreground")}>
-              {formatMoney(item.price, currency)}
-            </p>
-            <span
-              aria-hidden
-              className="flex h-8 shrink-0 items-center gap-1 rounded-full bg-foreground px-2.5 text-xs font-semibold text-background transition-all duration-500 group-hover:bg-brand group-hover:text-brand-foreground sm:h-9 sm:px-3.5"
-            >
-              <span className="hidden sm:inline">{soldOut ? "View" : "Order"}</span>
-              <ArrowUpRight className="size-4 transition-transform duration-500 group-hover:rotate-45" />
-            </span>
+          <h2 className="mt-1 line-clamp-2 font-display text-[15px] leading-tight tracking-tight sm:text-xl">{item.name}</h2>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 sm:mt-3">
+            <p className={cn("text-base font-bold tracking-tight tabular sm:text-xl", soldOut && "text-white/60")}>{formatMoney(item.price, currency)}</p>
+            {!soldOut && item.sizes.length > 0 && (
+              <div className="flex gap-1" aria-label={`Sizes: ${item.sizes.join(", ")}`}>
+                {item.sizes.map((s) => (
+                  <span key={s} className="rounded-md border border-white/40 px-1.5 py-0.5 text-[10px] font-semibold text-white/85 sm:text-[11px]">
+                    {s}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
+          {/* Laptop hover: the bar opens from zero height, sliding the text up. */}
+          {!soldOut && (
+            <div className="hidden grid-rows-[0fr] transition-[grid-template-rows] duration-500 ease-out group-hover:grid-rows-[1fr] sm:grid">
+              <div className="overflow-hidden">
+                <span className="mt-4 flex items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-semibold text-brand-foreground">
+                  Order now <ArrowRight className="size-4" />
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       </article>
     </Link>

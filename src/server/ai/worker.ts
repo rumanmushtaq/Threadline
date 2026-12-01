@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { formatMoney } from "@/lib/format";
-import { AUDIENCE_LABEL, sortSizes } from "@/lib/sizes";
+import { AUDIENCE_LABEL, sortSizes, type Audience } from "@/lib/sizes";
 import { logActivity } from "../activity";
 import { db as defaultDb, type Database } from "../db";
 import { aiGenerationJobs, categories, productImages, products, productSizes } from "../db/schema";
@@ -11,6 +11,7 @@ import { notifyUser } from "../notifications";
 import { getSettings } from "../settings";
 import { storage } from "../storage";
 import { composeMarketingCard } from "./compose";
+import { cutoutProvider, makeCutout } from "./cutout";
 import { buildPrompt } from "./prompt";
 import { generateImages, PermanentAIError, PROVIDER_TIMEOUT_MS, QuotaExceededError } from "./provider";
 
@@ -91,6 +92,8 @@ async function processJob(db: Database, job: Job) {
   const logo: LogoStamp | null = settings.photoLogo ? { brand: settings.brandName, corner: settings.photoLogoCorner as LogoCorner } : null;
   // Keep generated files in the same (non-identifying) folder as the original.
   const folder = original.storageKey.split("/").slice(0, 2).join("/");
+  if (job.mode === "cutout") return processCutoutJob(db, job, product, { image: source, contentType: original.contentType }, folder);
+
   const count = aiVariations();
   const { images: generated, provider: providerName } = await generateImages(
     {
@@ -128,6 +131,20 @@ async function processJob(db: Database, job: Job) {
       rows.push({ productId: product.id, kind: "marketing", jobId: job.id, variant: i, ...marketing });
     }
 
+    // The garment alone, cut out, for the 3D store. Extra: if the AI refuses or the cut is not
+    // clean, the job still succeeds and the store shows the product photo instead.
+    try {
+      const cutter = await cutoutProvider();
+      const out = cutter && (await makeCutout(cutter, { image: source, contentType: original.contentType }, { ...product, category: product.category }));
+      if (out) {
+        const cut = await storeImage(`${folder}/cutout`, out.png, { contentType: "image/png", logo: null });
+        stored.push(cut);
+        rows.push({ productId: product.id, kind: "cutout", jobId: job.id, variant: 0, ...cut });
+      }
+    } catch (err) {
+      console.warn(`[ai] 3D store cut-out skipped for ${product.sku}:`, (err as Error).message);
+    }
+
     await db.transaction(async (tx) => {
       // Fencing: finish only if this worker still owns the job. If the lock expired and
       // another worker re-claimed it (attempts moved on), this result is dropped.
@@ -154,6 +171,36 @@ async function processJob(db: Database, job: Job) {
     });
   } catch (err) {
     await Promise.all(stored.map((s) => deleteStoredImage(s)));
+    throw err;
+  }
+}
+
+/** Cut-out-only job: the garment alone for the 3D store, nothing else. */
+async function processCutoutJob(
+  db: Database,
+  job: Job,
+  product: { id: string; sku: string; name: string; description: string; audience: Audience; category: string | null },
+  source: { image: Buffer; contentType: string },
+  folder: string,
+) {
+  const cutter = await cutoutProvider();
+  if (!cutter) throw new PermanentAIError("3D store cut-outs need the Cloudflare AI keys (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN).");
+  const out = await makeCutout(cutter, source, product);
+  if (!out) throw new PermanentAIError("The AI picture could not be cut out cleanly. The store shows the product photo instead.");
+  const cut = await storeImage(`${folder}/cutout`, out.png, { contentType: "image/png", logo: null });
+  try {
+    await db.transaction(async (tx) => {
+      const owned = await tx
+        .update(aiGenerationJobs)
+        .set({ status: "completed", provider: "cloudflare", finishedAt: new Date(), lockedUntil: null, lastError: null })
+        .where(and(eq(aiGenerationJobs.id, job.id), eq(aiGenerationJobs.status, "processing"), eq(aiGenerationJobs.attempts, job.attempts)))
+        .returning({ id: aiGenerationJobs.id });
+      if (!owned.length) throw new LostJobError();
+      await tx.insert(productImages).values({ productId: product.id, kind: "cutout", jobId: job.id, variant: 0, ...cut });
+      await logActivity(tx, { userId: null, action: "ai.generated", entityType: "product", entityId: product.id, metadata: { sku: product.sku, cutout: true } });
+    });
+  } catch (err) {
+    await deleteStoredImage(cut);
     throw err;
   }
 }
@@ -275,10 +322,10 @@ export async function runWorker(opts: { db?: Database; maxJobs?: number; mustFin
 }
 
 /** Fire-and-forget trigger used right after a request finishes. Never throws. */
-export async function kickWorker() {
+export async function kickWorker(maxJobs = 1) {
   try {
     // Runs inside the request that saved the product; keep it within a typical 300 s function limit.
-    await runWorker({ maxJobs: 1, mustFinishBy: Date.now() + 280_000 });
+    await runWorker({ maxJobs, mustFinishBy: Date.now() + 280_000 });
   } catch (err) {
     console.error("[ai-worker] kick failed", err);
   }

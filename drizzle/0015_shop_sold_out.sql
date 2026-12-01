@@ -1,0 +1,1 @@
+ALTER TABLE "settings" ADD COLUMN "shop_sold_out" varchar(8) DEFAULT 'last' NOT NULL;

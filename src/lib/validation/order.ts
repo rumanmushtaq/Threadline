@@ -22,3 +22,19 @@ export const orderInputSchema = z.object({
 });
 
 export type OrderInput = z.input<typeof orderInputSchema>;
+
+/** A whole shopping bag: several pieces (any products and sizes) in one order. */
+export const bagOrderSchema = orderInputSchema.omit({ slug: true, size: true, quantity: true }).extend({
+  items: z
+    .array(
+      z.object({
+        slug: z.string().trim().min(1).max(40),
+        size: z.enum(SIZES, { error: "Choose a size" }),
+        quantity: z.number().int().min(1).max(1000),
+      }),
+    )
+    .min(1, "Your bag is empty")
+    .max(30, "Too many different pieces in one order"),
+});
+
+export type BagOrderInput = z.input<typeof bagOrderSchema>;

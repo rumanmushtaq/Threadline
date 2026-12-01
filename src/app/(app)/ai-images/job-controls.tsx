@@ -1,12 +1,12 @@
 "use client";
 
-import { RotateCw } from "lucide-react";
+import { Box, Loader2, RotateCw } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useTransition } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { regenerateImagesAction } from "../products/actions";
+import { makeStoreCutoutsAction, regenerateImagesAction } from "../products/actions";
 
 /** Re-renders the page every 10 s while jobs are running. */
 export function AutoRefresh() {
@@ -57,6 +57,28 @@ export function JobRetryButton({ productId, label }: { productId: string; label:
       }
     >
       <RotateCw className={pending ? "animate-spin" : ""} /> {label}
+    </Button>
+  );
+}
+
+/** "Make 3D store cut-outs": queues one for every product still missing it. */
+export function StoreCutoutsButton({ missing }: { missing: number }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  return (
+    <Button
+      variant="outline"
+      disabled={pending || missing === 0}
+      onClick={() =>
+        start(async () => {
+          const res = await makeStoreCutoutsAction();
+          if (!res.ok) return void toast.error(res.error);
+          toast.success(res.data.queued ? `${res.data.queued} cut-outs queued` : "Every product is already queued");
+          router.refresh();
+        })
+      }
+    >
+      {pending ? <Loader2 className="animate-spin" /> : <Box />} Make missing cut-outs
     </Button>
   );
 }

@@ -5,8 +5,9 @@ import { can } from "@/server/auth/permissions";
 import { db } from "@/server/db";
 import { listCategories } from "@/server/products";
 import { getSettings } from "@/server/settings";
-import type { LOGO_CORNERS } from "@/server/settings-schema";
+import type { LOGO_CORNERS, SoldOutMode } from "@/server/settings-schema";
 import { photosNeedingLogoUpdate } from "@/server/storage-maintenance";
+import { soldOutCount } from "@/server/public-products";
 import { AccountSettings, CategoriesSettings, LogoSettings, SystemSettings } from "./settings-forms";
 
 export const metadata: Metadata = { title: "Settings" };
@@ -14,9 +15,9 @@ export const metadata: Metadata = { title: "Settings" };
 export default async function SettingsPage() {
   const user = await requirePageUser();
   const admin = can(user.role, "settings.manage");
-  const [settings, categories, logoPending] = admin
-    ? await Promise.all([getSettings(db), listCategories(db, false), photosNeedingLogoUpdate(db)])
-    : [null, [], 0];
+  const [settings, categories, logoPending, soldOut] = admin
+    ? await Promise.all([getSettings(db), listCategories(db, false), photosNeedingLogoUpdate(db), soldOutCount(db)])
+    : [null, [], 0, 0];
   return (
     <div className="max-w-3xl space-y-6">
       <PageHeader title="Settings" description={admin ? "Your account and workspace settings." : "Your account settings."} />
@@ -35,7 +36,9 @@ export default async function SettingsPage() {
               maxOrderQuantity: settings.maxOrderQuantity,
               photoLogo: settings.photoLogo,
               photoLogoCorner: settings.photoLogoCorner as (typeof LOGO_CORNERS)[number],
+              shopSoldOut: settings.shopSoldOut as SoldOutMode,
             }}
+            soldOutNow={soldOut}
           />
           <LogoSettings brand={settings.brandName} on={settings.photoLogo} pending={logoPending} />
           <CategoriesSettings categories={categories} />

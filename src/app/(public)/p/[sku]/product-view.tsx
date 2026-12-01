@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ArrowRight, Banknote, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Loader2, Minus, PhoneCall, Plus, Share2, Truck } from "lucide-react";
+import { ArrowRight, Banknote, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Loader2, Minus, PhoneCall, Plus, Share2, ShoppingBag, Truck } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -20,6 +20,8 @@ import type { PublicProduct, ShopItem } from "@/server/public-products";
 import { PublicHeader } from "../../public-header";
 import { placeOrderAction } from "./actions";
 import { ShopCard } from "@/components/shop/shop-card";
+import { addToBag, flyToBag } from "@/components/shop/bag";
+import { toast } from "sonner";
 
 export type SavedCustomer = { name: string; phone: string | null; whatsapp: string | null; address: string | null; city: string | null };
 
@@ -142,6 +144,28 @@ export function ProductView({ product, customer, related }: { product: PublicPro
                 <div className="hidden flex-1 md:block">
                   <OrderButton soldOut={soldOut} total={total} onClick={startOrder} />
                 </div>
+              </div>
+            )}
+            {!soldOut && (
+              <div className="flex gap-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  className="h-12 flex-1 rounded-xl"
+                  disabled={!selected || selected.available <= 0}
+                  onClick={(e) => {
+                    if (!size || !selected) return;
+                    addToBag(
+                      { slug: product.slug, name: product.name, size, price: product.price, currency: product.currency, imageUrl: product.images[0]?.url ?? null, max: maxQty },
+                      qty,
+                    );
+                    flyToBag(e.currentTarget.closest("main")?.querySelector("img")?.getBoundingClientRect() ?? e.currentTarget.getBoundingClientRect(), product.images[0]?.url ?? null);
+                    toast.success(`${product.name} (${size}) added to your bag`);
+                  }}
+                >
+                  <ShoppingBag /> Add to bag
+                </Button>
               </div>
             )}
             {soldOut && (

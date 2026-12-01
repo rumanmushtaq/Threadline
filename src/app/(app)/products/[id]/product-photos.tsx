@@ -15,12 +15,12 @@ import { uploadPhoto } from "./upload-photo";
 
 export type PhotoItem = {
   id: string;
-  kind: "original" | "ai_model" | "marketing" | "photo";
+  kind: "original" | "ai_model" | "marketing" | "photo" | "cutout";
   review: "pending" | "approved" | "hidden";
   thumbUrl: string;
 };
 
-const KIND_LABEL = { original: "First photo", ai_model: "AI photo", marketing: "Marketing card", photo: "Added photo" } as const;
+const KIND_LABEL = { original: "First photo", ai_model: "AI photo", marketing: "Marketing card", photo: "Added photo", cutout: "3D store cut-out" } as const;
 const REVIEW = {
   approved: { label: "Customers see it", cls: "bg-success/15 text-success" },
   pending: { label: "Waiting for check", cls: "bg-warning/20 text-foreground" },

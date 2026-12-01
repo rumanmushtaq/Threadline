@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { customers, inventoryTransactions, orders, productSizes, settings, stockReservations } from "@/server/db/schema";
-import { expirePendingOrders, placeOrder, transitionOrder } from "@/server/orders";
+import { customers, inventoryTransactions, orderItems, orders, productSizes, publicProductLinks, settings, stockReservations } from "@/server/db/schema";
+import { expirePendingOrders, placeBagOrder, placeOrder, transitionOrder } from "@/server/orders";
 import { createProduct, setProductPublished } from "@/server/products";
 import { getPublicProduct } from "@/server/public-products";
 import { db, productInput, resetDb, seedUsers, testDb, testImage } from "./helpers";
@@ -92,6 +92,47 @@ describe("placing orders", () => {
     expect([c.name, c.address]).toEqual([customer.customerName, customer.address]);
     const snapshots = (await db.select({ n: orders.customerName }).from(orders)).map((r) => r.n).sort();
     expect(snapshots).toEqual(["Ayesha Khan", "Someone Else"]);
+  });
+});
+
+describe("shopping bag orders", () => {
+  const slugOf = async (productId: string) => (await db.select().from(publicProductLinks).where(eq(publicProductLinks.productId, productId)))[0].slug;
+
+  it("places several pieces in one order, reserves each and totals them", async () => {
+    const a = await product([{ size: "M", quantity: 5 }]);
+    const b = await product([{ size: "L", quantity: 3 }]);
+    const res = await placeBagOrder(
+      db,
+      {
+        ...customer,
+        items: [
+          { slug: await slugOf(a.id), size: "M", quantity: 1 },
+          { slug: await slugOf(b.id), size: "L", quantity: 2 },
+          { slug: (await slugOf(a.id)).toLowerCase(), size: "M", quantity: 1 }, // same piece again: merged
+        ],
+      },
+      { ip: ip() },
+    );
+    expect(res.lines).toHaveLength(2);
+    const items = await db.select().from(orderItems);
+    expect(items.map((i) => [i.size, i.quantity]).sort()).toEqual([["L", 2], ["M", 2]]);
+    expect(res.totalMinor).toBe(items.reduce((n, i) => n + i.unitPriceMinor * i.quantity, 0));
+    expect((await sizeRow(a.id, "M")).reserved).toBe(2);
+    expect((await sizeRow(b.id, "L")).reserved).toBe(2);
+  });
+
+  it("refuses the whole bag when one piece is short, and changes nothing", async () => {
+    const a = await product([{ size: "M", quantity: 5 }]);
+    const b = await product([{ size: "L", quantity: 1 }]);
+    const bag = { ...customer, items: [{ slug: await slugOf(a.id), size: "M", quantity: 1 }, { slug: await slugOf(b.id), size: "L", quantity: 2 }] };
+    await expect(placeBagOrder(db, bag, { ip: ip() })).rejects.toThrow(/Only 1 left in size L/);
+    await expect(placeBagOrder(db, { ...customer, items: [] }, { ip: ip() })).rejects.toThrow(/highlighted/);
+    await db.update(settings).set({ maxOrderQuantity: 2 });
+    await expect(
+      placeBagOrder(db, { ...customer, items: [{ slug: await slugOf(a.id), size: "M", quantity: 2 }, { slug: await slugOf(b.id), size: "L", quantity: 1 }] }, { ip: ip() }),
+    ).rejects.toThrow(/up to 2 pieces/);
+    expect(await db.select().from(orders)).toHaveLength(0);
+    expect((await sizeRow(a.id, "M")).reserved).toBe(0);
   });
 });
 

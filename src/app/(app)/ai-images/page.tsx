@@ -6,6 +6,7 @@ import { AiStatusBadge } from "@/components/products/badges";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDateTime, timeAgo } from "@/lib/format";
 import { defaultProviderName, PROVIDER_LABEL, PROVIDER_NAMES, providerConfigured, type ProviderName } from "@/server/ai/provider";
+import { productsMissingCutout } from "@/server/ai/jobs";
 import { listJobs, type JobStatus } from "@/server/ai/queries";
 import { requirePageUser } from "@/server/auth/current";
 import { can } from "@/server/auth/permissions";
@@ -13,7 +14,7 @@ import { asc, eq } from "drizzle-orm";
 import { db } from "@/server/db";
 import { products as productsTable } from "@/server/db/schema";
 import { getSettings } from "@/server/settings";
-import { AutoRefresh, JobRetryButton, StatusTabs } from "./job-controls";
+import { AutoRefresh, JobRetryButton, StatusTabs, StoreCutoutsButton } from "./job-controls";
 import { ManualPhotos } from "./manual-photos";
 
 export const metadata: Metadata = { title: "AI product images" };
@@ -30,10 +31,11 @@ export default async function AiImagesPage({ searchParams }: { searchParams: Pro
   const user = await requirePageUser("ai.view");
   const raw = (await searchParams).status;
   const status = STATUSES.includes(raw as JobStatus) ? (raw as JobStatus) : undefined;
-  const [{ counts, rows }, products, settings] = await Promise.all([
+  const [{ counts, rows }, products, settings, missingCutouts] = await Promise.all([
     listJobs(db, status),
     db.select({ id: productsTable.id, sku: productsTable.sku, name: productsTable.name }).from(productsTable).where(eq(productsTable.status, "active")).orderBy(asc(productsTable.name)),
     getSettings(db),
+    productsMissingCutout(db),
   ]);
   const active = (counts.pending ?? 0) + (counts.processing ?? 0);
   const provider = defaultProviderName();
@@ -52,6 +54,21 @@ export default async function AiImagesPage({ searchParams }: { searchParams: Pro
           The AI provider <span className="font-medium">{provider}</span> has no API key yet, so jobs will fail with “AI provider not configured”. Products still save
           normally. Add the key to the server environment and use Retry.
         </p>
+      )}
+      {can(user.role, "ai.regenerate") && (
+        <div className="mb-4 flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="font-medium">3D store cut-outs</p>
+            <p className="text-sm text-muted-foreground">
+              {products.length - missingCutouts.length} of {products.length} products have a cut-out for the{" "}
+              <Link href="/store" className="underline underline-offset-4" target="_blank">
+                3D store
+              </Link>
+              . New products get one automatically; this makes the missing ones (about 30 s each, free within the daily allowance).
+            </p>
+          </div>
+          <StoreCutoutsButton missing={missingCutouts.length} />
+        </div>
       )}
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {STATUSES.map((s) => (

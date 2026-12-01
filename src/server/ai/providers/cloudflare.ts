@@ -23,7 +23,12 @@ export class CloudflareProvider implements ImageProvider {
   readonly name = "cloudflare";
   private account = process.env.CLOUDFLARE_ACCOUNT_ID;
   private token = process.env.CLOUDFLARE_API_TOKEN;
-  private model = process.env.CLOUDFLARE_IMAGE_MODEL || "@cf/black-forest-labs/flux-2-klein-4b";
+  private model: string;
+
+  /** `model` overrides CLOUDFLARE_IMAGE_MODEL (the 3D-store cut-outs use their own model). */
+  constructor(opts: { model?: string } = {}) {
+    this.model = opts.model || process.env.CLOUDFLARE_IMAGE_MODEL || "@cf/black-forest-labs/flux-2-klein-4b";
+  }
 
   async generate(req: GenerateRequest): Promise<GeneratedImage[]> {
     if (!this.account || !this.token) {

@@ -1,6 +1,6 @@
 import { and, count, desc, eq, gt, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { orderInputSchema } from "@/lib/validation/order";
+import { bagOrderSchema, orderInputSchema } from "@/lib/validation/order";
 import { logActivity } from "./activity";
 import type { Database, Executor, Transaction } from "./db";
 import {
@@ -91,52 +91,86 @@ async function releaseOrConsume(tx: Transaction, orderId: string, mode: "release
 
 /** Public order submission. One transaction: customer, order, item snapshot, reservation, notifications. */
 export async function placeOrder(db: Database, raw: unknown, meta: { ip: string; customerAccountId?: string }) {
-  const parsed = orderInputSchema.safeParse(raw);
+  const input = parseOrThrow(orderInputSchema, raw);
+  const { slug, size, quantity, ...rest } = input;
+  const res = await placeItems(db, { ...rest, items: [{ slug, size, quantity }] }, meta);
+  const [line] = res.lines;
+  return { orderNumber: res.orderNumber, totalMinor: res.totalMinor, productName: line.productName, size: line.size, quantity: line.quantity };
+}
+
+/** The shopping bag: every piece in one order, all-or-nothing (one sold-out line refuses the whole bag). */
+export async function placeBagOrder(db: Database, raw: unknown, meta: { ip: string; customerAccountId?: string }) {
+  return placeItems(db, parseOrThrow(bagOrderSchema, raw), meta);
+}
+
+function parseOrThrow<T extends z.ZodType>(schema: T, raw: unknown): z.output<T> {
+  const parsed = schema.safeParse(raw);
   if (!parsed.success) {
     const fieldErrors: Record<string, string[]> = {};
     for (const i of parsed.error.issues) (fieldErrors[i.path.join(".")] ??= []).push(i.message);
     throw new AppError("Please check the highlighted fields.", "VALIDATION", fieldErrors);
   }
-  const input = parsed.data;
+  return parsed.data;
+}
+
+async function placeItems(db: Database, input: z.output<typeof bagOrderSchema>, meta: { ip: string; customerAccountId?: string }) {
   if (input.website) throw new AppError("Your order could not be placed.", "VALIDATION");
+
+  // The same piece added twice becomes one line.
+  const merged = new Map<string, { slug: string; size: (typeof input.items)[number]["size"]; quantity: number }>();
+  for (const it of input.items) {
+    const key = `${it.slug.toUpperCase()}|${it.size}`;
+    const prev = merged.get(key);
+    merged.set(key, { ...it, quantity: (prev?.quantity ?? 0) + it.quantity });
+  }
+  // A fixed order for the row locks, so two bags with the same pieces cannot deadlock.
+  const wanted = [...merged.values()].sort((x, y) => `${x.slug}|${x.size}`.localeCompare(`${y.slug}|${y.size}`));
 
   return db.transaction(async (tx) => {
     if (meta.ip !== "unknown") await enforceLimit(tx, `order:ip:${meta.ip}`, ORDER_LIMITS.ip);
     await enforceLimit(tx, `order:phone:${input.phone}`, ORDER_LIMITS.phone);
     const settings = await getSettings(tx);
-    const [p] = await tx
-      .select({
-        id: products.id,
-        name: products.name,
-        sku: products.sku,
-        sellingPriceMinor: products.sellingPriceMinor,
-        purchasePriceMinor: products.purchasePriceMinor,
-        status: products.status,
-        isPublished: products.isPublished,
-        linkActive: publicProductLinks.isActive,
-      })
-      .from(publicProductLinks)
-      .innerJoin(products, eq(products.id, publicProductLinks.productId))
-      .where(eq(publicProductLinks.slug, input.slug))
-      .for("share", { of: products });
-    if (!p || p.status !== "active" || !p.isPublished || !p.linkActive) {
-      throw new AppError("This product is no longer available.", "NOT_FOUND");
-    }
-    if (input.quantity > settings.maxOrderQuantity) {
+
+    const pieces = wanted.reduce((n, w) => n + w.quantity, 0);
+    if (pieces > settings.maxOrderQuantity) {
       throw new AppError(`You can order up to ${settings.maxOrderQuantity} pieces at once.`, "VALIDATION", {
         quantity: [`Maximum ${settings.maxOrderQuantity}`],
       });
     }
-    const [size] = await tx
-      .select()
-      .from(productSizes)
-      .where(and(eq(productSizes.productId, p.id), eq(productSizes.size, input.size)));
-    if (!size) throw new AppError("This size is not offered for this product.", "VALIDATION", { size: ["Not available"] });
-    if (size.onHand - size.reserved < input.quantity) {
-      const left = size.onHand - size.reserved;
-      throw new AppError(left > 0 ? `Only ${left} left in size ${input.size}.` : `Size ${input.size} is sold out.`, "STOCK", {
-        quantity: [left > 0 ? `Only ${left} left` : "Sold out"],
-      });
+
+    const lines = [];
+    for (const w of wanted) {
+      const [p] = await tx
+        .select({
+          id: products.id,
+          name: products.name,
+          sku: products.sku,
+          sellingPriceMinor: products.sellingPriceMinor,
+          purchasePriceMinor: products.purchasePriceMinor,
+          status: products.status,
+          isPublished: products.isPublished,
+          linkActive: publicProductLinks.isActive,
+        })
+        .from(publicProductLinks)
+        .innerJoin(products, eq(products.id, publicProductLinks.productId))
+        .where(eq(sql`upper(${publicProductLinks.slug})`, w.slug.toUpperCase()))
+        .for("share", { of: products });
+      if (!p || p.status !== "active" || !p.isPublished || !p.linkActive) {
+        throw new AppError(wanted.length > 1 ? "A piece in your bag is no longer available." : "This product is no longer available.", "NOT_FOUND");
+      }
+      const [size] = await tx
+        .select()
+        .from(productSizes)
+        .where(and(eq(productSizes.productId, p.id), eq(productSizes.size, w.size)));
+      if (!size) throw new AppError("This size is not offered for this product.", "VALIDATION", { size: ["Not available"] });
+      if (size.onHand - size.reserved < w.quantity) {
+        const left = size.onHand - size.reserved;
+        const what = wanted.length > 1 ? `${p.name}: ` : "";
+        throw new AppError(left > 0 ? `${what}Only ${left} left in size ${w.size}.` : `${what}Size ${w.size} is sold out.`, "STOCK", {
+          quantity: [left > 0 ? `Only ${left} left` : "Sold out"],
+        });
+      }
+      lines.push({ product: p, size, wanted: w });
     }
 
     // An anonymous order must not rewrite a saved customer's details: the first record for a
@@ -167,44 +201,46 @@ export async function placeOrder(db: Database, raw: unknown, meta: { ip: string;
         address: input.address,
         city: input.city,
         notes: input.notes,
-        totalMinor: p.sellingPriceMinor * input.quantity,
+        totalMinor: lines.reduce((n, l) => n + l.product.sellingPriceMinor * l.wanted.quantity, 0),
       })
       .returning({ id: orders.id, orderNumber: orders.orderNumber, totalMinor: orders.totalMinor });
 
-    await tx.insert(orderItems).values({
-      orderId: order.id,
-      productId: p.id,
-      productSizeId: size.id,
-      productName: p.name,
-      sku: p.sku,
-      size: input.size,
-      unitPriceMinor: p.sellingPriceMinor,
-      unitCostMinor: p.purchasePriceMinor,
-      quantity: input.quantity,
-    });
+    await tx.insert(orderItems).values(
+      lines.map((l) => ({
+        orderId: order.id,
+        productId: l.product.id,
+        productSizeId: l.size.id,
+        productName: l.product.name,
+        sku: l.product.sku,
+        size: l.wanted.size,
+        unitPriceMinor: l.product.sellingPriceMinor,
+        unitCostMinor: l.product.purchasePriceMinor,
+        quantity: l.wanted.quantity,
+      })),
+    );
 
     if (settings.reservationPolicy === "on_order") await reserveOrder(tx, order.id, null);
 
+    const summary = lines.map((l) => `${l.product.name} (${l.wanted.size}) × ${l.wanted.quantity}`).join(", ");
     await logActivity(tx, {
       userId: null,
       action: "order.received",
       entityType: "order",
       entityId: order.id,
-      metadata: { orderNumber: order.orderNumber, sku: p.sku, size: input.size, quantity: input.quantity },
+      metadata: { orderNumber: order.orderNumber, items: lines.map((l) => ({ sku: l.product.sku, size: l.wanted.size, quantity: l.wanted.quantity })) },
       ip: meta.ip,
     });
     await notifyStaff(
       tx,
-      {
-        type: "order.received",
-        title: `New order ${order.orderNumber}`,
-        body: `${input.customerName} · ${p.name} (${input.size}) × ${input.quantity}`,
-        href: `/orders/${order.id}`,
-      },
+      { type: "order.received", title: `New order ${order.orderNumber}`, body: `${input.customerName} · ${summary}`, href: `/orders/${order.id}` },
       { adminsOnly: true },
     );
 
-    return { orderNumber: order.orderNumber, totalMinor: order.totalMinor, productName: p.name, size: input.size, quantity: input.quantity };
+    return {
+      orderNumber: order.orderNumber,
+      totalMinor: order.totalMinor,
+      lines: lines.map((l) => ({ productName: l.product.name, size: l.wanted.size, quantity: l.wanted.quantity })),
+    };
   });
 }
 

@@ -64,6 +64,11 @@ export function setImageProviderForTests(p: ImageProvider | null) {
   override = p;
 }
 
+/** The stub a test swapped in, if any (the cut-out service follows it too). */
+export function providerOverride() {
+  return override;
+}
+
 export async function getImageProvider(name: string = defaultProviderName()): Promise<ImageProvider> {
   if (override) return override;
   switch (name) {
