@@ -5,7 +5,7 @@ import { categories, productImages, products, productSizes, publicProductLinks }
 import { getSettings } from "./settings";
 import { fileUrl } from "./storage";
 
-/** One piece in the store (the Atelier). Only what a customer may see. */
+/** One piece hanging in a Threadline Street shop window. Only what a customer may see. */
 export type StoreItem = {
   slug: string;
   name: string;
@@ -20,7 +20,7 @@ export type StoreItem = {
   sizes: { size: Size; available: number }[];
 };
 
-/** A room in the store: one per category, plus "More pieces" for the rest. */
+/** A shop on Threadline Street: one per category, plus "More pieces" for the rest. */
 export type StoreSection = { key: string; title: string; items: StoreItem[] };
 
 /**

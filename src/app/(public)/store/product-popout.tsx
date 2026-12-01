@@ -13,7 +13,7 @@ import type { StoreItem } from "@/server/store";
 export type PickRect = { left: number; top: number; width: number; height: number };
 
 /**
- * The piece leaves its arch: its picture flies from where it floated to the middle of the screen
+ * The piece leaves the shop window: its picture flies from where it hung to the middle of the screen
  * while the store blurs behind it, and the details slide in beside it.
  */
 export function ProductPopout({
@@ -80,7 +80,7 @@ export function ProductPopout({
       </button>
       <div className="grid w-full max-w-5xl items-center gap-6 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] md:gap-12">
         <div className="relative grid place-items-center">
-          <div aria-hidden className="atelier-arch absolute inset-x-[12%] top-[2%] bottom-[2%] opacity-80" />
+          <div aria-hidden className="absolute inset-[8%] rounded-full bg-[radial-gradient(circle,color-mix(in_oklch,var(--brand)_28%,transparent),transparent_70%)] blur-2xl" />
           {url && (
             // eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL
             <img

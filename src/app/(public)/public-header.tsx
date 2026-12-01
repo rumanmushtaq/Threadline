@@ -1,4 +1,4 @@
-import { Sparkles, UserRound } from "lucide-react";
+import { Store, UserRound } from "lucide-react";
 import Link from "next/link";
 import { LogoMark } from "@/components/brand/logo-mark";
 import { BagButton } from "@/components/shop/bag";
@@ -27,8 +27,9 @@ export function PublicHeader({
         <nav className="flex items-center gap-3 text-sm sm:gap-5">
           {tagline && <span className="hidden text-xs text-muted-foreground lg:block">{tagline}</span>}
           <Link href="/store" className="flex items-center gap-1.5 font-medium whitespace-nowrap text-brand underline-offset-4 hover:underline">
-            <Sparkles className="size-4" />
-            The Atelier
+            <Store className="size-4" />
+            <span className="hidden sm:inline">Threadline Street</span>
+            <span className="sm:hidden">Street</span>
           </Link>
           <Link href="/shop" className="hidden font-medium underline-offset-4 hover:underline sm:inline">
             All products

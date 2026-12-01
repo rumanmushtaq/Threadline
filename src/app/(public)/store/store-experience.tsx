@@ -1,244 +1,209 @@
 "use client";
 
+import { useProgress } from "@react-three/drei";
 import { ArrowRight } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { StoreItem, StoreSection } from "@/server/store";
 import { ProductPopout, type PickRect } from "./product-popout";
+import { layoutStreet, STREET } from "./street-layout";
+import type { StreetView } from "./street-scene";
 
-/**
- * Each category is a room with its own soft colour: the page washes into it as the shopper
- * wanders in, the arches take its tint, and its title takes the darker ink.
- */
-const ROOMS = [
-  { wash: "#efe7db", arch: "#e2d5c1", ink: "#7a5b3e" }, // sand
-  { wash: "#e8ebe1", arch: "#d3dbc6", ink: "#55654a" }, // sage
-  { wash: "#f1e4dc", arch: "#e7cfc0", ink: "#8d5640" }, // clay
-  { wash: "#e5e9ec", arch: "#d0dae2", ink: "#4b5f71" }, // mist
-  { wash: "#f0eadb", arch: "#e6dab9", ink: "#7b6732" }, // butter
-  { wash: "#ede4e8", arch: "#dfd0d8", ink: "#76566a" }, // mauve
-];
-const ENTRANCE = { wash: "#f4efe7", arch: "#e9dfd0", ink: "#7a5b3e" };
-const roomLook = (i: number) => (i < 0 ? ENTRANCE : ROOMS[i % ROOMS.length]);
+// three.js only runs in the browser.
+const StreetScene = dynamic(() => import("./street-scene").then((m) => m.StreetScene), { ssr: false });
+
+// Checked once: every test opens a WebGL context, and browsers only allow a handful at a time.
+let webglSupport: boolean | undefined;
+function hasWebGL() {
+  if (webglSupport === undefined) {
+    try {
+      const c = document.createElement("canvas");
+      const gl = c.getContext("webgl2") || c.getContext("webgl");
+      webglSupport = !!gl;
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    } catch {
+      webglSupport = false;
+    }
+  }
+  return webglSupport;
+}
+const subscribeNothing = () => () => {};
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 type Props = { sections: StoreSection[]; brand: string; currency: string; maxOrderQuantity: number };
 
+/**
+ * Threadline Street: scroll (or swipe up) to walk down the street; move the mouse (or swipe
+ * sideways) to step towards and look at the shops on the left or the right. Tap a piece to see it.
+ */
 export function StoreExperience(props: Props) {
-  const viewport = useRef<HTMLDivElement>(null);
-  const track = useRef<HTMLDivElement>(null);
+  const webgl = useSyncExternalStore(subscribeNothing, hasWebGL, () => true);
+  const touch = useSyncExternalStore(subscribeNothing, () => window.matchMedia("(pointer: coarse)").matches, () => false);
+  const lowPower = useSyncExternalStore(subscribeNothing, () => window.matchMedia("(max-width: 768px), (pointer: coarse)").matches, () => false);
+  const { shops, endZ } = useMemo(() => layoutStreet(props.sections), [props.sections]);
+  const prices = useMemo(
+    () => Object.fromEntries(props.sections.flatMap((s) => s.items.map((i) => [i.slug, formatMoney(i.price, props.currency)]))),
+    [props.sections, props.currency],
+  );
+  const { progress, active } = useProgress();
+  const loading = active || progress < 100;
+  const walk = useRef(0);
+  const steer = useRef(0);
   const bar = useRef<HTMLDivElement>(null);
-  // Lets a focused arch (keyboard) bring itself to the middle.
-  const bringIntoView = useRef<(el: HTMLElement) => void>(() => {});
   const pickedRef = useRef(false);
-  const [room, setRoom] = useState(-1);
-  const [started, setStarted] = useState(false);
+  const [view, setView] = useState<StreetView>({ left: null, right: null, focus: 0, place: "gate" });
   const [picked, setPicked] = useState<{ item: StoreItem; rect: PickRect } | null>(null);
   const total = props.sections.reduce((n, s) => n + s.items.length, 0);
+  const length = STREET.walkStartZ - (endZ + 5);
 
-  // The gallery runs sideways; the wheel, a trackpad, a swipe in any direction or the arrow keys walk it.
   useEffect(() => {
-    const vp = viewport.current!;
-    const tr = track.current!;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let target = 0;
-    let x = 0;
-    let max = 0;
-    let rooms: { start: number; end: number }[] = [];
-    let depths: { el: HTMLElement; centre: number; depth: number }[] = [];
-    let shownRoom = -1;
-    let walked = false;
-    let raf = 0;
-    let last = performance.now();
-
-    const measure = () => {
-      max = Math.max(0, tr.scrollWidth - vp.clientWidth);
-      target = Math.min(target, max);
-      const origin = tr.getBoundingClientRect().left;
-      rooms = [...tr.querySelectorAll<HTMLElement>("[data-room]")].map((el) => ({ start: el.offsetLeft, end: el.offsetLeft + el.offsetWidth }));
-      depths = [...tr.querySelectorAll<HTMLElement>("[data-depth]")].map((el) => {
-        const r = (el.parentElement ?? el).getBoundingClientRect();
-        return { el, centre: r.left - origin + r.width / 2, depth: Number(el.dataset.depth) };
-      });
-    };
-    const move = (d: number) => {
+    const walkBy = (d: number) => {
       if (pickedRef.current) return;
-      target = Math.min(max, Math.max(0, target + d));
+      walk.current = clamp(walk.current + d, 0, length);
+      if (bar.current) bar.current.style.transform = `scaleY(${walk.current / length})`;
     };
-    bringIntoView.current = (el) => {
-      const r = el.getBoundingClientRect();
-      target = Math.min(max, Math.max(0, target + r.left + r.width / 2 - vp.getBoundingClientRect().left - vp.clientWidth / 2));
+    const steerTo = (v: number) => {
+      if (!pickedRef.current) steer.current = clamp(v, -1, 1);
     };
-
+    // Mouse: where the pointer is across the screen is where the shopper looks.
+    const pointer = (e: PointerEvent) => {
+      if (e.pointerType === "mouse") steerTo(((e.clientX / window.innerWidth) * 2 - 1) * 1.2);
+    };
+    const leave = (e: MouseEvent) => {
+      if (!e.relatedTarget) steerTo(0);
+    };
     const wheel = (e: WheelEvent) => {
-      const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-      move(d * (e.deltaMode === 1 ? 40 : 1));
+      const unit = e.deltaMode === 1 ? 40 : 1;
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) steerTo(steer.current + e.deltaX * unit * 0.004);
+      else walkBy(e.deltaY * unit * 0.006);
     };
-    let touch: { x: number; y: number } | null = null;
-    const touchStart = (e: TouchEvent) => (touch = { x: e.touches[0].clientX, y: e.touches[0].clientY });
+    // Touch: swipe up to walk on, sideways to turn (dragging the view, like a photo sphere).
+    let last: { x: number; y: number } | null = null;
+    const touchStart = (e: TouchEvent) => (last = { x: e.touches[0].clientX, y: e.touches[0].clientY });
     const touchMove = (e: TouchEvent) => {
-      if (!touch) return;
-      const dx = touch.x - e.touches[0].clientX;
-      const dy = touch.y - e.touches[0].clientY;
-      move((Math.abs(dx) > Math.abs(dy) ? dx : dy) * 1.6);
-      touch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      if (!last) return;
+      const t = e.touches[0];
+      walkBy((last.y - t.clientY) * 0.02);
+      steerTo(steer.current - (t.clientX - last.x) * 0.006);
+      last = { x: t.clientX, y: t.clientY };
     };
-    const touchEnd = () => (touch = null);
+    const touchEnd = () => (last = null);
     const key = (e: KeyboardEvent) => {
-      const step = vp.clientWidth * 0.6;
-      if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(e.key)) move(step);
-      else if (["ArrowLeft", "ArrowUp", "PageUp"].includes(e.key)) move(-step);
-      else if (e.key === "Home") move(-max);
-      else if (e.key === "End") move(max);
+      if (["ArrowUp", "PageDown", " "].includes(e.key)) walkBy(1.6);
+      else if (["ArrowDown", "PageUp"].includes(e.key)) walkBy(-1.6);
+      else if (e.key === "ArrowRight") steerTo(steer.current + 0.5);
+      else if (e.key === "ArrowLeft") steerTo(steer.current - 0.5);
     };
-
-    const frame = (now: number) => {
-      const dt = Math.min(64, now - last);
-      last = now;
-      // Eased walk: about a tenth of the way per 60 Hz frame, the same on any refresh rate.
-      x = reduced ? target : x + (target - x) * (1 - Math.pow(0.9, dt / 16.7));
-      if (Math.abs(target - x) < 0.1) x = target;
-      tr.style.transform = `translate3d(${-x}px, 0, 0)`;
-      const middle = x + vp.clientWidth / 2;
-      // Pieces drift a little against the arches as they pass: a touch of depth.
-      if (!reduced) for (const d of depths) d.el.style.transform = `translate3d(${(d.centre - middle) * -d.depth}px, 0, 0)`;
-      let current = middle < (rooms[0]?.start ?? Infinity) ? -1 : rooms.length;
-      rooms.forEach((r, i) => {
-        if (middle >= r.start && middle < r.end) current = i;
-      });
-      if (current !== shownRoom) {
-        shownRoom = current;
-        setRoom(current);
-      }
-      if (!walked && x > 40) {
-        walked = true;
-        setStarted(true);
-      }
-      if (bar.current) bar.current.style.transform = `scaleX(${max ? x / max : 0})`;
-      raf = requestAnimationFrame(frame);
-    };
-
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(vp);
-    ro.observe(tr);
-    // Pictures change the widths as they load.
-    tr.addEventListener("load", measure, true);
+    window.addEventListener("pointermove", pointer);
+    document.addEventListener("mouseout", leave);
     window.addEventListener("wheel", wheel, { passive: true });
     window.addEventListener("touchstart", touchStart, { passive: true });
     window.addEventListener("touchmove", touchMove, { passive: true });
     window.addEventListener("touchend", touchEnd);
     window.addEventListener("keydown", key);
-    raf = requestAnimationFrame(frame);
     return () => {
-      cancelAnimationFrame(raf);
-      ro.disconnect();
-      tr.removeEventListener("load", measure, true);
+      window.removeEventListener("pointermove", pointer);
+      document.removeEventListener("mouseout", leave);
       window.removeEventListener("wheel", wheel);
       window.removeEventListener("touchstart", touchStart);
       window.removeEventListener("touchmove", touchMove);
       window.removeEventListener("touchend", touchEnd);
       window.removeEventListener("keydown", key);
     };
-  }, []);
+  }, [length]);
 
-  const pick = (item: StoreItem, el: HTMLElement) => {
-    const r = el.getBoundingClientRect();
-    pickedRef.current = true;
-    setPicked({ item, rect: { left: r.left, top: r.top, width: r.width, height: r.height } });
-  };
-  const look = roomLook(room >= props.sections.length ? props.sections.length - 1 : room);
-  const hero = props.sections.flatMap((s) => s.items).slice(0, 3);
+  if (!webgl) {
+    return (
+      <div className="grid h-full place-items-center p-6 text-center">
+        <div className="max-w-sm space-y-4">
+          <p className="font-display text-3xl">Threadline Street needs a newer browser</p>
+          <p className="text-muted-foreground">
+            This device can&apos;t show 3D. Every piece is in the{" "}
+            <Link href="/shop" className="text-brand underline underline-offset-4">
+              shop
+            </Link>{" "}
+            as usual.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
-      <div
-        ref={viewport}
-        className="atelier-room relative h-full w-full touch-none overflow-hidden select-none"
-        style={{ "--wash": look.wash, "--ink": look.ink } as React.CSSProperties}
-      >
-        <div aria-hidden className={cn("atelier-floor transition-opacity duration-700", room < 0 && "max-lg:opacity-0")} />
+      <div className="relative h-full w-full touch-none overflow-hidden select-none">
+        <StreetScene
+          shops={shops}
+          endZ={endZ}
+          brand={props.brand}
+          prices={prices}
+          walk={walk}
+          steer={steer}
+          lowPower={lowPower}
+          onView={setView}
+          onPick={(item, rect) => {
+            pickedRef.current = true;
+            setPicked({ item, rect });
+          }}
+        />
 
-        <div ref={track} className="relative flex h-full w-max items-center will-change-transform">
-          {/* Entrance: the welcome, with three pieces already floating in their arches. */}
-          <div className="flex h-full w-screen shrink-0 flex-col justify-center gap-8 px-[7vw] lg:flex-row lg:items-center lg:gap-10">
-            <div className="max-w-xl space-y-6">
-              <p className="text-[11px] font-semibold tracking-[0.32em] uppercase" style={{ color: ENTRANCE.ink }}>
-                {props.brand} · The Atelier
-              </p>
-              <h1 className="font-display text-[clamp(44px,7.5vw,112px)] leading-[0.95] font-light tracking-tight">
-                A quiet room
-                <br />
-                for <em className="italic" style={{ color: ENTRANCE.ink }}>good clothes</em>.
-              </h1>
-              <p className="max-w-md text-base text-muted-foreground sm:text-lg">
-                {total} {total === 1 ? "piece" : "pieces"}, each resting in its own arch. Scroll to wander through.
-              </p>
+        {/* Loading veil while the street and the clothes load. */}
+        <div className={cn("pointer-events-none absolute inset-0 grid place-items-center bg-background transition-opacity duration-700", loading ? "opacity-100" : "opacity-0")}>
+          <div className="space-y-3 text-center">
+            <p className="font-display text-3xl">Opening Threadline Street…</p>
+            <div className="mx-auto h-1 w-48 overflow-hidden rounded-full bg-muted">
+              <div className="h-full bg-brand transition-[width] duration-300" style={{ width: `${Math.round(progress)}%` }} />
             </div>
-            {hero.length > 0 && (
-              <div className="relative order-first flex h-[var(--ah)] w-full items-end justify-center [--ah:30svh] [--aw:calc(30svh*0.64)] lg:order-none lg:w-auto lg:flex-1 lg:-translate-y-8 lg:[--ah:clamp(300px,54svh,560px)] lg:[--aw:calc(clamp(300px,54svh,560px)*0.64)]">
-                {hero.map((item, i) => (
-                  <div
-                    key={item.slug}
-                    className={cn("absolute bottom-0 left-1/2", i === 0 && "z-10")}
-                    style={{ transform: `translateX(${[-50, -112, 12][i]}%) scale(${i ? 0.82 : 1})`, transformOrigin: "bottom center" }}
-                  >
-                    <Arch item={item} look={ENTRANCE} index={i} currency={props.currency} onPick={pick} onFocus={(el) => bringIntoView.current(el)} caption={false} />
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {props.sections.map((section, i) => {
-            const r = roomLook(i);
-            return (
-              <section key={section.key} data-room className="flex h-full shrink-0 items-center gap-[var(--gap)] pr-[var(--gap)]" aria-label={section.title}>
-                <div className="w-[clamp(220px,28vw,420px)] shrink-0 space-y-4 pl-[var(--gap)]">
-                  <p className="text-[11px] font-semibold tracking-[0.32em] uppercase" style={{ color: r.ink }}>
-                    Room {String(i + 1).padStart(2, "0")}
-                  </p>
-                  <h2 className="font-display text-[clamp(40px,5.5vw,84px)] leading-[0.95] font-light italic">{section.title}</h2>
-                  <div className="h-px w-16" style={{ background: r.ink }} />
-                  <p className="text-sm text-muted-foreground">
-                    {section.items.length} {section.items.length === 1 ? "piece" : "pieces"}
-                  </p>
-                </div>
-                {section.items.map((item, j) => (
-                  <Arch key={item.slug} item={item} look={r} index={j} currency={props.currency} onPick={pick} onFocus={(el) => bringIntoView.current(el)} />
-                ))}
-              </section>
-            );
-          })}
-
-          {/* The end of the walk. */}
-          <div className="flex h-full w-[min(86vw,620px)] shrink-0 flex-col items-start justify-center gap-5 px-[var(--gap)]">
-            <p className="text-[11px] font-semibold tracking-[0.32em] text-muted-foreground uppercase">That&apos;s the whole room</p>
-            <p className="font-display text-[clamp(32px,4.5vw,64px)] leading-[1] font-light">
-              New pieces arrive <em className="italic">often</em>.
-            </p>
-            <Link href="/shop" className="group inline-flex items-center gap-2 border-b border-foreground/40 pb-1 text-base font-medium hover:border-foreground">
-              See everything in the shop <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
-            </Link>
           </div>
         </div>
 
-        {/* Afternoon light through a window, and a little paper grain. */}
-        <div aria-hidden className="atelier-light" />
-        <div aria-hidden className="atelier-grain" />
-
-        {/* Where you are, and how far along. */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 px-5 pb-5 sm:px-8 sm:pb-7">
-          <p key={room} className="truncate font-display text-lg italic motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 sm:text-xl" style={{ color: look.ink }}>
-            {room < 0 ? "The entrance" : room >= props.sections.length ? "Thank you for visiting" : props.sections[room].title}
+        {/* At the gateway: the invitation. */}
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center gap-3 bg-gradient-to-t from-background/90 via-background/50 to-transparent px-4 pt-20 pb-8 text-center transition-opacity duration-700",
+            view.place === "gate" && !loading ? "opacity-100" : "opacity-0",
+          )}
+        >
+          <p className="text-[11px] font-semibold tracking-[0.32em] text-brand uppercase">Welcome to</p>
+          <h1 className="font-display text-4xl leading-tight font-light sm:text-6xl">
+            Threadline <em className="italic">Street</em>
+          </h1>
+          <p className="max-w-md text-sm text-muted-foreground sm:text-base">
+            {total} {total === 1 ? "piece" : "pieces"} hanging in the shop windows.{" "}
+            {touch ? "Swipe up to walk, swipe sideways to look at each side." : "Scroll to walk, move your mouse left or right to look at each side."}
           </p>
-          <div className="flex shrink-0 items-center gap-3">
-            <span className={cn("hidden text-xs font-medium tracking-[0.2em] whitespace-nowrap sm:inline text-muted-foreground uppercase transition-opacity duration-700", started && "opacity-0")}>Scroll to wander</span>
-            <div className="h-px w-24 overflow-hidden bg-foreground/15 sm:w-32">
-              <div ref={bar} className="h-full w-full origin-left scale-x-0" style={{ background: look.ink }} />
-            </div>
-          </div>
+        </div>
+
+        {/* On the street: the shop on each side, the one you face picked out. */}
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 px-5 pb-6 transition-opacity duration-500 sm:px-8",
+            view.place !== "gate" && !picked ? "opacity-100" : "opacity-0",
+          )}
+        >
+          <ShopLabel title={view.left} side="left" focused={view.focus === -1} />
+          <p className="hidden shrink-0 rounded-full bg-background/75 px-3 py-1 text-xs text-muted-foreground backdrop-blur sm:block">Tap a piece to see it</p>
+          <ShopLabel title={view.right} side="right" focused={view.focus === 1} />
+        </div>
+
+        {/* The end of the street. */}
+        <div
+          className={cn(
+            "absolute inset-x-0 top-6 flex justify-center transition-opacity duration-700",
+            view.place === "end" && !picked ? "opacity-100" : "pointer-events-none opacity-0",
+          )}
+        >
+          <Link href="/shop" className="group inline-flex items-center gap-2 rounded-full bg-background/85 px-5 py-2.5 text-sm font-medium shadow-sm backdrop-blur hover:bg-background">
+            See everything in the shop <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
+          </Link>
+        </div>
+
+        {/* How far down the street. */}
+        <div aria-hidden className="pointer-events-none absolute top-1/2 right-3 h-40 w-[3px] -translate-y-1/2 overflow-hidden rounded-full bg-foreground/10 sm:right-5">
+          <div ref={bar} className="h-full w-full origin-top scale-y-0 rounded-full bg-brand transition-transform duration-300" />
         </div>
       </div>
 
@@ -257,62 +222,22 @@ export function StoreExperience(props: Props) {
   );
 }
 
-/**
- * One piece in its arch. A clean AI cut-out floats on its own above a soft shadow; a piece
- * without one yet shows its photo as a small framed print until the AI has made it.
- */
-function Arch({
-  item,
-  look,
-  index,
-  currency,
-  caption = true,
-  onPick,
-  onFocus,
-}: {
-  item: StoreItem;
-  look: { arch: string; ink: string };
-  index: number;
-  currency: string;
-  caption?: boolean;
-  onPick: (item: StoreItem, el: HTMLElement) => void;
-  onFocus: (el: HTMLElement) => void;
-}) {
-  const picture = useRef<HTMLImageElement>(null);
-  const cutout = item.cutoutThumbUrl ?? item.cutoutUrl;
-  const photo = item.photoThumbUrl ?? item.photoUrl;
-  // Different pieces bob out of step, so the room breathes instead of marching.
-  const delay = `${-((index * 1.7) % 6)}s`;
+function ShopLabel({ title, side, focused }: { title: string | null; side: "left" | "right"; focused: boolean }) {
   return (
-    <figure className="w-[var(--aw)] shrink-0">
-      <button
-        type="button"
-        onClick={(e) => onPick(item, picture.current ?? e.currentTarget)}
-        onFocus={(e) => onFocus(e.currentTarget)}
-        className="group relative block h-[var(--ah)] w-full outline-none"
-        aria-label={`${item.name}, ${formatMoney(item.price, currency)}`}
-        style={{ "--arch": look.arch } as React.CSSProperties}
-      >
-        <span className={cn("atelier-arch absolute inset-0 transition-transform duration-500 group-hover:scale-[1.015] group-focus-visible:ring-2 group-focus-visible:ring-foreground/40", index % 3 === 1 && "atelier-arch-lined")} />
-        <span className="atelier-shadow" style={{ animationDelay: delay }} />
-        <span data-depth="0.07" className="absolute inset-x-[11%] top-[17%] bottom-[11%] flex items-end justify-center">
-          {cutout ? (
-            // eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL
-            <img ref={picture} src={cutout} alt="" loading="lazy" draggable={false} className="atelier-float max-h-full max-w-full object-contain" style={{ animationDelay: delay }} />
-          ) : photo ? (
-            <span className="atelier-float atelier-print mb-[6%] w-[86%]" style={{ animationDelay: delay, rotate: `${index % 2 ? 2 : -2}deg` }}>
-              {/* eslint-disable-next-line @next/next/no-img-element -- CDN or local storage URL */}
-              <img ref={picture} src={photo} alt="" loading="lazy" draggable={false} className="aspect-[4/5] w-full rounded-[6px] bg-white object-contain" />
-            </span>
-          ) : null}
-        </span>
-      </button>
-      {caption && (
-        <figcaption className="mt-3 h-[52px] text-center">
-          <span className="line-clamp-1 font-display text-base sm:text-lg">{item.name}</span>
-          <span className="block text-sm text-muted-foreground tabular">{formatMoney(item.price, currency)}</span>
-        </figcaption>
+    <div className={cn("min-w-0 flex-1", side === "right" && "text-right")}>
+      {title && (
+        <p
+          key={title}
+          className={cn(
+            "inline-block max-w-full truncate rounded-2xl bg-background/80 px-3 py-1.5 font-display backdrop-blur transition-all duration-300 motion-safe:animate-in motion-safe:fade-in",
+            focused ? "text-xl text-foreground shadow-md sm:text-2xl" : "text-sm text-muted-foreground sm:text-base",
+          )}
+        >
+          {side === "left" ? "← " : ""}
+          {title}
+          {side === "right" ? " →" : ""}
+        </p>
       )}
-    </figure>
+    </div>
   );
 }

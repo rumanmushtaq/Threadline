@@ -1,7 +1,8 @@
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { cutOutWhiteBackground } from "@/server/ai/cutout";
-import { cutoutsOnly, type StoreItem } from "@/server/store";
+import { layoutStreet, shopAt, STREET } from "@/app/(public)/store/street-layout";
+import { cutoutsOnly, type StoreItem, type StoreSection } from "@/server/store";
 
 describe("store cut-outs", () => {
   it("removes the white around a garment, keeps white inside it, and trims to the garment", async () => {
@@ -83,5 +84,44 @@ describe("store pieces", () => {
   it("falls back to photos while no piece has a cut-out yet", () => {
     const sections = [{ key: "caps", title: "Caps", items: [piece("c", false)] }];
     expect(cutoutsOnly(sections)).toBe(sections);
+  });
+});
+
+describe("Threadline Street layout", () => {
+  const section = (title: string, n: number): StoreSection => ({
+    key: title,
+    title,
+    items: Array.from({ length: n }, (_, i) => ({
+      slug: `${title}-${i}`,
+      name: `${title} ${i}`,
+      price: 100000,
+      audience: "adult" as const,
+      cutoutUrl: null,
+      cutoutThumbUrl: null,
+      photoUrl: null,
+      photoThumbUrl: null,
+      sizes: [{ size: "M" as const, available: 1 }],
+    })),
+  });
+
+  it("puts each category in its own shop, keeping both sides of the street even", () => {
+    const { shops, endZ } = layoutStreet([section("Hoodies", 9), section("Shirts", 3), section("Trousers", 3), section("Jackets", 1)]);
+    expect(shops.map((s) => s.title)).toEqual(["Hoodies", "Shirts", "Trousers", "Jackets"]);
+    expect(shops[0].side).toBe(1);
+    expect(shops[1].side).toBe(-1);
+    // The long hoodie shop on the right is balanced by the next shops going left.
+    expect(shops.filter((s) => s.side === -1).length).toBeGreaterThanOrEqual(2);
+    for (const s of shops) expect(endZ).toBeLessThan(s.z1);
+  });
+
+  it("hangs every piece once, inside its shop front, and never lets shops on one side overlap", () => {
+    const { shops } = layoutStreet([section("A", 12), section("B", 5), section("C", 2), section("D", 7)]);
+    expect(shops.flatMap((s) => s.items)).toHaveLength(26);
+    for (const s of shops) for (const { z } of s.items) expect(z <= s.z0 - STREET.pillar && z >= s.z1 + STREET.pillar).toBe(true);
+    for (const side of [-1, 1] as const) {
+      const own = shops.filter((s) => s.side === side);
+      for (let i = 1; i < own.length; i++) expect(own[i].z0).toBeLessThan(own[i - 1].z1);
+    }
+    expect(shopAt(shops, shops[0].side, (shops[0].z0 + shops[0].z1) / 2)?.key).toBe(shops[0].key);
   });
 });
