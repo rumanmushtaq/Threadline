@@ -5,6 +5,9 @@ import { cutoutsOnly, storeSections } from "@/server/store";
 import { PublicHeader } from "../public-header";
 import { StoreExperience } from "./store-experience";
 
+// Stock and the shopper change per request; never prerender at build time.
+export const dynamic = "force-dynamic";
+
 export async function generateMetadata(): Promise<Metadata> {
   return { title: { absolute: "Threadline Street" }, description: "Walk down Threadline Street and pick your pieces from the shop windows." };
 }
