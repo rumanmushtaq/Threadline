@@ -117,7 +117,8 @@ describe("Threadline Street layout", () => {
   it("hangs every piece once, inside its shop front, and never lets shops on one side overlap", () => {
     const { shops } = layoutStreet([section("A", 12), section("B", 5), section("C", 2), section("D", 7)]);
     expect(shops.flatMap((s) => s.items)).toHaveLength(26);
-    for (const s of shops) for (const { z } of s.items) expect(z <= s.z0 - STREET.pillar && z >= s.z1 + STREET.pillar).toBe(true);
+    // Inside the window: between the near post and the door at the far end.
+    for (const s of shops) for (const { z } of s.items) expect(z <= s.z0 - STREET.pillar && z >= s.z1 + STREET.pillar + STREET.door).toBe(true);
     for (const side of [-1, 1] as const) {
       const own = shops.filter((s) => s.side === side);
       for (let i = 1; i < own.length; i++) expect(own[i].z0).toBeLessThan(own[i - 1].z1);

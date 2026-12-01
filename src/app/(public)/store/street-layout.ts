@@ -21,6 +21,8 @@ export const STREET = {
   /** Gap between neighbouring shops. */
   alley: 0.5,
   minShop: 4.4,
+  /** The shop door, beside the window, at the far end of each shop front. */
+  door: 1.3,
 } as const;
 
 /** -1 = left side of the street, 1 = right side. */
@@ -47,11 +49,12 @@ export function layoutStreet(sections: StoreSection[]) {
   const end = { [-1]: STREET.startZ, [1]: STREET.startZ } as Record<Side, number>;
   const shops: StreetShop[] = sections.map((section, i) => {
     const side: Side = end[1] >= end[-1] ? 1 : -1;
-    const length = Math.max(STREET.minShop, section.items.length * STREET.slot + 2 * STREET.pillar + 0.6);
+    const length = Math.max(STREET.minShop, section.items.length * STREET.slot + 2 * STREET.pillar + STREET.door + 0.6);
     const z0 = end[side];
     const z1 = z0 - length;
     end[side] = z1 - STREET.alley;
-    const mid = (z0 + z1) / 2;
+    // The window runs from the near post to the door; the pieces hang centred in it.
+    const mid = (z0 - STREET.pillar + z1 + STREET.pillar + STREET.door) / 2;
     const span = (section.items.length - 1) * STREET.slot;
     return {
       key: section.key,

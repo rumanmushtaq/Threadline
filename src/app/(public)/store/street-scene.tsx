@@ -20,13 +20,15 @@ const EYE = 1.65;
 const RAIL_Y = 2.55;
 /** Ground-floor height: shop fronts stop here and the upper floors begin. */
 const GROUND = 3.95;
-const ROOF = 8.6;
+const FLOOR_H = 2.25;
+/** How deep the buildings are, so their sides read as solid from any angle. */
+const DEPTH = 3;
 /** postprocessing's ToneMappingMode.ACES_FILMIC (the composer turns the renderer's own tone mapping off). */
 const ACES_FILMIC = 6;
 
 /**
- * Painted shop fronts: deep, classic boutique colours for the woodwork and the sign, with soft
- * plaster above. Every third building is bare brick instead.
+ * Each building's character: painted woodwork and plaster colour, wall finish, roof and whether
+ * it has a long iron balcony on the first floor. Floors vary from two to four.
  */
 const FACADES = [
   { wall: "#f1e4cf", trim: "#2f4a3a" }, // cream and racing green
@@ -36,13 +38,24 @@ const FACADES = [
   { wall: "#dfe5dc", trim: "#545b34" }, // sage and olive
   { wall: "#f0dccd", trim: "#8e4a31" }, // apricot and terracotta
 ];
+function character(look: number) {
+  const colours = FACADES[look % FACADES.length];
+  return {
+    ...colours,
+    finish: (["stucco", "plaster-brick", "brick"] as const)[look % 3],
+    roof: look % 2 ? "clay_roof_tiles" : "grey_roof_tiles",
+    floors: 2 + ((look * 5 + 1) % 3),
+    balcony: look % 2 === 0,
+  } as const;
+}
+const topOf = (from: number, floors: number) => from + floors * FLOOR_H + 0.3;
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
 /**
- * Threadline Street in 3D: real photo-scanned materials (Poly Haven, CC0), a real sky lighting the
- * scene, soft sun shadows and ambient occlusion. `walk` is how far the shopper has walked (metres)
- * and `steer` where they point, -1 (left) to 1 (right): the camera follows both smoothly.
+ * Threadline Street in 3D: photo-scanned materials and models (Poly Haven, CC0), an evening sky
+ * lighting the scene, a low golden sun with long soft shadows, and ambient occlusion. `walk` is
+ * how far the shopper has walked (metres) and `steer` where they point, -1 (left) to 1 (right).
  */
 export function StreetScene(props: {
   shops: StreetShop[];
@@ -61,16 +74,16 @@ export function StreetScene(props: {
       shadows={rich ? "soft" : false}
       dpr={rich ? [1, 1.5] : [1, 1.25]}
       gl={{ antialias: false, powerPreference: "high-performance" }}
-      camera={{ fov: 58, near: 0.1, far: 120, position: [0, EYE, STREET.walkStartZ] }}
+      camera={{ fov: 58, near: 0.1, far: 140, position: [0, EYE, STREET.walkStartZ] }}
       onCreated={({ gl }) => {
         gl.toneMapping = THREE.ACESFilmicToneMapping;
         gl.outputColorSpace = THREE.SRGBColorSpace;
       }}
     >
-      <fog attach="fog" args={["#dfe3e2", 30, 80]} />
+      <fog attach="fog" args={["#e9d9c2", 35, 95]} />
       <CameraRig walk={props.walk} steer={props.steer} shops={props.shops} endZ={props.endZ} onView={props.onView} />
       <Suspense fallback={null}>
-        <Environment files="/street/sky.hdr" background environmentIntensity={0.85} />
+        <Environment files="/street/sky-evening.hdr" background environmentIntensity={1.05} backgroundIntensity={1.1} />
         <Sun shadows={rich} />
         <Street endZ={props.endZ} shops={props.shops} />
         <Gateway />
@@ -83,11 +96,11 @@ export function StreetScene(props: {
       </Suspense>
       {rich && (
         <EffectComposer multisampling={0}>
-          <N8AO aoRadius={0.9} intensity={2.2} distanceFalloff={1.2} halfRes />
-          <Bloom luminanceThreshold={0.95} intensity={0.35} mipmapBlur />
+          <N8AO aoRadius={0.9} intensity={2.4} distanceFalloff={1.2} halfRes />
+          <Bloom luminanceThreshold={0.92} intensity={0.45} mipmapBlur />
           <ToneMapping mode={ACES_FILMIC} />
           <SMAA />
-          <Vignette offset={0.35} darkness={0.4} />
+          <Vignette offset={0.3} darkness={0.45} />
         </EffectComposer>
       )}
     </Canvas>
@@ -124,7 +137,7 @@ function CameraRig(props: {
     // Pointing right steps towards the right-hand shops and turns to face them (left the same).
     const s = Math.sign(a.steer) * smooth(THREE.MathUtils.clamp((Math.abs(a.steer) - 0.08) / 0.92, 0, 1));
     cam.position.set(s * 1.0, EYE + Math.sin(a.bob) * 0.02 * moving, z);
-    const dir = new THREE.Vector3(0, -0.05, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), -s * 1.0);
+    const dir = new THREE.Vector3(0, -0.03, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), -s * 1.0);
     cam.lookAt(cam.position.clone().add(dir));
 
     const ahead = z - 2.5;
@@ -143,7 +156,7 @@ function CameraRig(props: {
   return null;
 }
 
-/** Late-afternoon sun. Its shadow box travels with the shopper, so shadows stay sharp everywhere. */
+/** A low golden evening sun across the street. Its shadow box travels with the shopper. */
 function Sun({ shadows }: { shadows: boolean }) {
   const light = useRef<THREE.DirectionalLight>(null);
   const { scene } = useThree();
@@ -156,31 +169,31 @@ function Sun({ shadows }: { shadows: boolean }) {
   useFrame(({ camera }) => {
     const l = light.current;
     if (!l) return;
-    const z = camera.position.z - 6;
-    l.position.set(9, 15, z + 7);
+    const z = camera.position.z - 7;
+    l.position.set(16, 11, z + 9);
     l.target.position.set(0, 0, z);
     l.target.updateMatrixWorld();
   });
   return (
     <directionalLight
       ref={light}
-      intensity={2.4}
-      color="#fff0da"
+      intensity={3.2}
+      color="#ffd2a1"
       castShadow={shadows}
       shadow-mapSize={[2048, 2048]}
       shadow-bias={-0.0004}
       shadow-normalBias={0.03}
-      shadow-camera-left={-14}
-      shadow-camera-right={14}
-      shadow-camera-top={14}
-      shadow-camera-bottom={-14}
+      shadow-camera-left={-16}
+      shadow-camera-right={16}
+      shadow-camera-top={16}
+      shadow-camera-bottom={-16}
       shadow-camera-near={1}
-      shadow-camera-far={45}
+      shadow-camera-far={60}
     />
   );
 }
 
-/** Everything solid casts and catches shadows, except glass and the hanging pieces (marked noShadow). */
+/** Everything solid casts and catches shadows, except glass, overlays and the hanging pieces (noShadow). */
 function ShadowFlags() {
   const { scene } = useThree();
   const tick = useRef(0);
@@ -199,12 +212,23 @@ function ShadowFlags() {
 
 /* ---------------------------------------------------------------- materials */
 
-type Surface = "white_stucco" | "plastered_wall_04" | "brick_wall_001" | "cobblestone_floor_001" | "concrete_pavement" | "oak_wood_planks" | "marble_01";
+type Surface =
+  | "white_stucco"
+  | "plastered_wall_04"
+  | "brick_wall_001"
+  | "rough_plaster_brick"
+  | "cobblestone_floor_001"
+  | "concrete_pavement"
+  | "oak_wood_planks"
+  | "marble_01"
+  | "large_sandstone_blocks"
+  | "clay_roof_tiles"
+  | "grey_roof_tiles";
 
 /**
- * A photo-scanned surface: colour, surface bumps (normal map) and roughness (ambient occlusion
- * comes from the N8AO pass; the scans' own AO channel blacked out floors in shadow),
- * tiled `repeat` times, optionally tinted (the plaster takes each building's colour).
+ * A photo-scanned surface: colour, surface bumps (normal map) and roughness, tiled `repeat` times,
+ * optionally tinted (the plaster takes each building's colour). Ambient occlusion comes from the
+ * N8AO pass; the scans' own AO channel blacked out floors in shadow.
  */
 function useSurface(name: Surface, repeat: [number, number], tint = "#ffffff") {
   const [diff, nor, arm] = useTexture([`/street/tex/${name}/diff.jpg`, `/street/tex/${name}/nor.jpg`, `/street/tex/${name}/arm.jpg`]);
@@ -219,8 +243,7 @@ function useSurface(name: Surface, repeat: [number, number], tint = "#ffffff") {
       c.needsUpdate = true;
       return c;
     };
-    const armTiled = tile(arm, false);
-    return new THREE.MeshStandardMaterial({ map: tile(diff, true), normalMap: tile(nor, false), roughnessMap: armTiled, color: tint });
+    return new THREE.MeshStandardMaterial({ map: tile(diff, true), normalMap: tile(nor, false), roughnessMap: tile(arm, false), color: tint });
   }, [diff, nor, arm, rx, ry, tint]);
 }
 
@@ -229,41 +252,101 @@ function usePaint(colour: string) {
   return useMemo(() => new THREE.MeshStandardMaterial({ color: colour, roughness: 0.42 }), [colour]);
 }
 
-/** Awning canvas: wide stripes of the shop colour and cream, drawn once. */
+function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, colour = true) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  draw(c.getContext("2d")!);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  return tex;
+}
+
+/** Small seeded random numbers, so the weathering is the same on every visit (and render stays pure). */
+function seeded(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Awning canvas: wide stripes of the shop colour and cream. */
 function useStripes(colour: string, length: number) {
   return useMemo(() => {
-    const c = document.createElement("canvas");
-    c.width = 256;
-    c.height = 64;
-    const g = c.getContext("2d")!;
-    for (let i = 0; i < 8; i++) {
-      g.fillStyle = i % 2 ? "#f4ecdc" : colour;
-      g.fillRect(i * 32, 0, 32, 64);
-    }
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    const tex = canvasTexture(256, 64, (g) => {
+      for (let i = 0; i < 8; i++) {
+        g.fillStyle = i % 2 ? "#f4ecdc" : colour;
+        g.fillRect(i * 32, 0, 32, 64);
+      }
+    });
     tex.wrapS = THREE.RepeatWrapping;
     tex.repeat.set(Math.max(1, length / 1.4), 1);
     return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, side: THREE.DoubleSide });
   }, [colour, length]);
 }
 
-const brass = new THREE.MeshStandardMaterial({ color: "#c39a52", metalness: 0.9, roughness: 0.28 });
-const glass = new THREE.MeshStandardMaterial({ color: "#dfe9ee", metalness: 0.9, roughness: 0.04, transparent: true, opacity: 0.16, depthWrite: false });
-const windowGlass = new THREE.MeshStandardMaterial({ color: "#3b4b56", metalness: 0.85, roughness: 0.08 });
-const white = new THREE.MeshStandardMaterial({ color: "#f6f2ea", roughness: 0.55 });
+/** Shared, built once: brass, glass, curtains, window interiors, grime, iron. */
+const shared = (() => {
+  if (typeof document === "undefined") return null;
+  const random = seeded(5);
+  // Rain streaks and the dirt that collects near the ground, as an alpha mask over a wall.
+  const grime = canvasTexture(
+    256,
+    512,
+    (g) => {
+      g.fillStyle = "#000";
+      g.fillRect(0, 0, 256, 512);
+      const bottom = g.createLinearGradient(0, 300, 0, 512);
+      bottom.addColorStop(0, "rgba(255,255,255,0)");
+      bottom.addColorStop(1, "rgba(255,255,255,0.55)");
+      g.fillStyle = bottom;
+      g.fillRect(0, 300, 256, 212);
+      for (let i = 0; i < 70; i++) {
+        const x = random() * 256, y = random() * 380, len = 40 + random() * 160;
+        const streak = g.createLinearGradient(0, y, 0, y + len);
+        streak.addColorStop(0, `rgba(255,255,255,${0.08 + random() * 0.14})`);
+        streak.addColorStop(1, "rgba(255,255,255,0)");
+        g.fillStyle = streak;
+        g.fillRect(x, y, 1 + random() * 3, len);
+      }
+    },
+    false,
+  );
+  // Soft cream curtains with folds, drawn to either side of each window.
+  const curtain = canvasTexture(128, 64, (g) => {
+    for (let x = 0; x < 128; x++) {
+      const v = 214 + Math.round(Math.sin(x * 0.42) * 18 + Math.sin(x * 0.11) * 8);
+      g.fillStyle = `rgb(${v},${v - 6},${v - 18})`;
+      g.fillRect(x, 0, 1, 64);
+    }
+  });
+  return {
+    brass: new THREE.MeshStandardMaterial({ color: "#c39a52", metalness: 0.9, roughness: 0.28 }),
+    iron: new THREE.MeshStandardMaterial({ color: "#1d1f1e", metalness: 0.6, roughness: 0.45 }),
+    shopGlass: new THREE.MeshStandardMaterial({ color: "#e3ecf0", metalness: 0.9, roughness: 0.03, transparent: true, opacity: 0.14, depthWrite: false }),
+    windowGlass: new THREE.MeshStandardMaterial({ color: "#a9bccb", metalness: 0.95, roughness: 0.04, transparent: true, opacity: 0.42, depthWrite: false }),
+    room: new THREE.MeshStandardMaterial({ color: "#2e2622", roughness: 0.9 }),
+    curtain: new THREE.MeshStandardMaterial({ map: curtain, roughness: 0.95 }),
+    white: new THREE.MeshStandardMaterial({ color: "#f4efe6", roughness: 0.55 }),
+    grime: new THREE.MeshStandardMaterial({ color: "#3a2f25", alphaMap: grime, transparent: true, depthWrite: false, roughness: 1 }),
+    gutter: new THREE.MeshStandardMaterial({ color: "#2f2a25", transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.4 }),
+  };
+})();
+const mat = () => shared!;
 
 /* ---------------------------------------------------------------- the street */
 
 function Street({ endZ, shops }: { endZ: number; shops: StreetShop[] }) {
-  const near = STREET.walkStartZ + 10;
-  const far = endZ - 8;
+  const near = STREET.walkStartZ + 12;
+  const far = endZ - 10;
   const length = near - far;
   const mid = (near + far) / 2;
   const pave = STREET.frontX + 1.4 - STREET.kerbX;
   const road = useSurface("cobblestone_floor_001", [STREET.kerbX, length / 2]);
   const pavement = useSurface("concrete_pavement", [pave / 2, length / 2]);
-  const kerb = useSurface("marble_01", [0.1, length / 2], "#d9d2c6");
+  const kerb = useSurface("large_sandstone_blocks", [0.15, length / 1.5], "#f1ebe0");
 
   // Strings of bulbs across the street, building to building, every few metres.
   const strings = useMemo(() => {
@@ -278,8 +361,8 @@ function Street({ endZ, shops }: { endZ: number; shops: StreetShop[] }) {
     for (const side of [-1, 1] as Side[]) {
       const own = shops.filter((s) => s.side === side);
       const last = own.length ? Math.min(...own.map((s) => s.z1)) - STREET.alley : STREET.startZ;
-      out.push({ side, z0: STREET.gateZ + 4, z1: STREET.startZ + 0.05, look: side > 0 ? 2 : 4 });
-      if (last > endZ - 1) out.push({ side, z0: last, z1: endZ - 2, look: side > 0 ? 0 : 3 });
+      out.push({ side, z0: STREET.gateZ + 5, z1: STREET.startZ + 0.05, look: side > 0 ? 2 : 4 });
+      if (last > endZ - 1) out.push({ side, z0: last, z1: endZ - 2, look: side > 0 ? 3 : 5 });
     }
     return out;
   }, [shops, endZ]);
@@ -294,12 +377,17 @@ function Street({ endZ, shops }: { endZ: number; shops: StreetShop[] }) {
           <mesh position={[side * (STREET.kerbX + pave / 2), 0.07, mid]} material={pavement}>
             <boxGeometry args={[pave, 0.14, length]} />
           </mesh>
-          <mesh position={[side * (STREET.kerbX + 0.08), 0.075, mid]} material={kerb}>
-            <boxGeometry args={[0.18, 0.15, length]} />
+          <mesh position={[side * (STREET.kerbX + 0.1), 0.08, mid]} material={kerb}>
+            <boxGeometry args={[0.22, 0.16, length]} />
           </mesh>
-          {/* The backs of the buildings, seen through the gaps between shops. */}
-          <mesh position={[side * (STREET.frontX + 1.6), ROOF / 2, mid]} material={white}>
-            <boxGeometry args={[0.3, ROOF, length]} />
+          {/* The damp, darker gutter along the kerb. */}
+          <mesh rotation-x={-Math.PI / 2} position={[side * (STREET.kerbX - 0.2), 0.004, mid]} material={mat().gutter} userData={{ noShadow: true }}>
+            <planeGeometry args={[0.4, length]} />
+          </mesh>
+          {/* Shade at the back of the narrow alleys between buildings. */}
+          <mesh position={[side * (STREET.frontX + DEPTH), 6, mid]}>
+            <boxGeometry args={[0.3, 12, length]} />
+            <meshStandardMaterial color="#5e554c" roughness={1} />
           </mesh>
         </group>
       ))}
@@ -315,7 +403,7 @@ function Street({ endZ, shops }: { endZ: number; shops: StreetShop[] }) {
 function Bulbs({ strings }: { strings: number[] }) {
   const mesh = useRef<THREE.InstancedMesh>(null);
   const wire = useMemo(() => {
-    const curve = (t: number, z: number) => new THREE.Vector3(THREE.MathUtils.lerp(-STREET.frontX, STREET.frontX, t), 5.3 - Math.sin(t * Math.PI) * 0.8, z);
+    const curve = (t: number, z: number) => new THREE.Vector3(THREE.MathUtils.lerp(-STREET.frontX, STREET.frontX, t), 5.4 - Math.sin(t * Math.PI) * 0.8, z);
     const pts: THREE.Vector3[] = [];
     for (const z of strings) for (let k = 0; k < 24; k++) pts.push(curve(k / 24, z), curve((k + 1) / 24, z));
     return new THREE.BufferGeometry().setFromPoints(pts);
@@ -329,7 +417,7 @@ function Bulbs({ strings }: { strings: number[] }) {
     for (const z of strings) {
       for (let k = 0; k < per; k++) {
         const t = (k + 0.5) / per;
-        m.makeTranslation(THREE.MathUtils.lerp(-STREET.frontX, STREET.frontX, t), 5.22 - Math.sin(t * Math.PI) * 0.8, z);
+        m.makeTranslation(THREE.MathUtils.lerp(-STREET.frontX, STREET.frontX, t), 5.32 - Math.sin(t * Math.PI) * 0.8, z);
         mesh.current.setMatrixAt(i++, m);
       }
     }
@@ -339,11 +427,11 @@ function Bulbs({ strings }: { strings: number[] }) {
   return (
     <>
       <lineSegments geometry={wire}>
-        <lineBasicMaterial color="#3a3530" />
+        <lineBasicMaterial color="#2a2622" />
       </lineSegments>
       <instancedMesh ref={mesh} args={[undefined, undefined, count]} userData={{ noShadow: true }}>
         <sphereGeometry args={[0.05, 10, 8]} />
-        <meshBasicMaterial color="#ffe9b8" toneMapped={false} />
+        <meshBasicMaterial color="#ffe3a8" toneMapped={false} />
       </instancedMesh>
     </>
   );
@@ -352,119 +440,291 @@ function Bulbs({ strings }: { strings: number[] }) {
 /* ---------------------------------------------------------------- buildings */
 
 /**
- * Upper floors over a shop or a plain building: plaster (or brick) with framed, shuttered windows,
- * flower boxes on the first floor and a cornice at the roofline. Built facing +z.
+ * A building above its ground floor, built facing +z: a solid block (so its sides read from any
+ * angle) in plaster, plaster-and-brick or brick; stone quoins at the corners and stone bands
+ * between floors; framed windows with curtains and shutters, flower boxes or a long iron balcony;
+ * a drainpipe, weathering, and a tiled roof with chimneys.
  */
-function UpperFloors({ length, look, from }: { length: number; look: number; from: number }) {
-  const colours = FACADES[look % FACADES.length];
-  const brick = look % 3 === 2;
-  const height = ROOF - from;
-  const plaster = useSurface("white_stucco", [length / 3, height / 3], colours.wall);
-  const bricks = useSurface("brick_wall_001", [length / 2.4, height / 2.4]);
-  const shutters = usePaint(colours.trim);
-  const count = Math.max(1, Math.floor(length / 1.75));
-  const rows = [from + 1.35, from + 3.3].filter((y) => y + 0.9 < ROOF - 0.2);
-  const { scene: flowerBox } = useGLTF("/street/models/planter_box_01/planter_box_01.gltf");
+function Facade({ length, look, from }: { length: number; look: number; from: number }) {
+  const c = character(look);
+  const top = topOf(from, c.floors);
+  const height = top - from;
+  const stucco = useSurface("white_stucco", [length / 3, height / 3], c.wall);
+  const plasterBrick = useSurface("rough_plaster_brick", [length / 3, height / 3], c.wall);
+  const brick = useSurface("brick_wall_001", [length / 2.4, height / 2.4]);
+  const stone = useSurface("large_sandstone_blocks", [length / 2, 0.15], "#e8dccb");
+  const quoin = useSurface("large_sandstone_blocks", [0.3, 0.2], "#eadfce");
+  const wall = c.finish === "brick" ? brick : c.finish === "plaster-brick" ? plasterBrick : stucco;
+  const count = Math.max(1, Math.floor((length - 0.6) / 1.75));
+  const xs = Array.from({ length: count }, (_, i) => -length / 2 + 0.3 + ((length - 0.6) / count) * (i + 0.5));
+  const quoins = useMemo(() => {
+    const out: { y: number; wide: boolean }[] = [];
+    for (let y = from + 0.2, i = 0; y < top - 0.2; y += 0.36, i++) out.push({ y, wide: i % 2 === 0 });
+    return out;
+  }, [from, top]);
   return (
     <group>
-      <mesh position={[0, from + height / 2, -0.2]} material={brick ? bricks : plaster}>
-        <boxGeometry args={[length, height, 0.4]} />
+      <mesh position={[0, from + height / 2, -DEPTH / 2]} material={wall}>
+        <boxGeometry args={[length, height, DEPTH]} />
       </mesh>
-      {rows.map((y, r) =>
-        Array.from({ length: count }, (_, i) => {
-          const x = -length / 2 + (length / count) * (i + 0.5);
-          return (
-            <group key={`${r}-${i}`} position={[x, y, 0]}>
-              <mesh position={[0, 0, 0.005]} material={windowGlass} userData={{ noShadow: true }}>
-                <planeGeometry args={[0.86, 1.5]} />
-              </mesh>
-              {/* Frame, glazing bars, sill and a small pediment over the window. */}
-              {[
-                [0, 0.78, 1.02, 0.08],
-                [0, -0.78, 1.02, 0.08],
-                [-0.47, 0, 0.08, 1.64],
-                [0.47, 0, 0.08, 1.64],
-                [0, 0.2, 0.86, 0.04],
-                [0, 0, 0.04, 1.5],
-              ].map(([fx, fy, w, h], k) => (
-                <mesh key={k} position={[fx, fy, 0.04]} material={white}>
-                  <boxGeometry args={[w, h, 0.07]} />
-                </mesh>
-              ))}
-              <mesh position={[0, -0.86, 0.09]} material={white}>
-                <boxGeometry args={[1.18, 0.07, 0.2]} />
-              </mesh>
-              <mesh position={[0, 0.92, 0.07]} material={white}>
-                <boxGeometry args={[1.2, 0.12, 0.16]} />
-              </mesh>
-              {[-1, 1].map((e) => (
-                <mesh key={e} position={[e * 0.74, 0, 0.03]} material={shutters}>
-                  <boxGeometry args={[0.42, 1.56, 0.04]} />
-                </mesh>
-              ))}
-              {r === 0 && <primitive object={flowerBox.clone()} position={[0, -0.84, 0.2]} scale={0.95} />}
-            </group>
-          );
-        }),
+      {/* Weathering: dirt near the bottom and rain streaks, laid over the wall. */}
+      <mesh position={[0, from + height / 2, 0.003]} material={mat().grime} userData={{ noShadow: true }}>
+        <planeGeometry args={[length, height]} />
+      </mesh>
+      {/* Stone bands between the floors. */}
+      {Array.from({ length: c.floors }, (_, f) => (
+        <mesh key={f} position={[0, from + f * FLOOR_H + 0.05, 0.04]} material={stone}>
+          <boxGeometry args={[length, 0.16, 0.1]} />
+        </mesh>
+      ))}
+      {/* Quoins: stone blocks up both corners, alternately long and short. */}
+      {[-1, 1].map((e) =>
+        quoins.map((q) => (
+          <mesh key={`${e}${q.y}`} position={[e * (length / 2 - (q.wide ? 0.25 : 0.17)), q.y, 0.025]} material={quoin}>
+            <boxGeometry args={[q.wide ? 0.5 : 0.34, 0.32, 0.06]} />
+          </mesh>
+        )),
       )}
-      <mesh position={[0, ROOF - 0.12, 0.08]} material={white}>
-        <boxGeometry args={[length + 0.1, 0.3, 0.56]} />
+      {/* Windows, floor by floor. */}
+      {Array.from({ length: c.floors }, (_, f) => {
+        const base = from + f * FLOOR_H;
+        const french = c.balcony && f === 0;
+        return xs.map((x) => (
+          <Window key={`${f}-${x}`} position={[x, base + (french ? 1.12 : 1.22), 0]} tall={french} trim={c.trim} shutters={!french} flowers={!c.balcony && f === 0} />
+        ));
+      })}
+      {c.balcony && <Balcony length={length - 0.7} y={from + 0.12} />}
+      {/* Drainpipe down one corner, from the gutter to the pavement. */}
+      <mesh position={[length / 2 - 0.62, top / 2, 0.09]} material={mat().iron}>
+        <cylinderGeometry args={[0.045, 0.045, top, 10]} />
       </mesh>
-      <mesh position={[0, ROOF - 0.34, 0.03]} material={white}>
-        <boxGeometry args={[length, 0.1, 0.46]} />
+      <mesh position={[length / 2 - 0.62, top - 0.15, 0.12]} material={mat().iron}>
+        <boxGeometry args={[0.2, 0.22, 0.18]} />
       </mesh>
+      {/* Cornice and gutter at the roofline. */}
+      <mesh position={[0, top - 0.1, 0.12]} material={mat().white}>
+        <boxGeometry args={[length + 0.12, 0.26, 0.4]} />
+      </mesh>
+      <mesh position={[0, top + 0.05, 0.3]} material={mat().iron}>
+        <boxGeometry args={[length + 0.12, 0.1, 0.14]} />
+      </mesh>
+      <Roof length={length} top={top} kind={c.roof} chimneys={length > 3.5 ? 2 : 1} />
     </group>
   );
 }
 
-/** A building without a shop: a plain ground floor with a door, and the upper floors. */
+/** A pitched roof running along the street, tiles or slate, with brick chimneys. */
+function Roof({ length, top, kind, chimneys }: { length: number; top: number; kind: "clay_roof_tiles" | "grey_roof_tiles"; chimneys: number }) {
+  const rise = 1.9;
+  const run = DEPTH - 0.2 + 0.4;
+  const slope = Math.hypot(rise, run);
+  const tiles = useSurface(kind, [length / 1.6, slope / 1.6]);
+  const brick = useSurface("brick_wall_001", [0.4, 0.8]);
+  const angle = Math.atan2(rise, run);
+  // The roof's triangular ends, closing the gap above the neighbours.
+  const gable = useMemo(() => {
+    const s = new THREE.Shape();
+    s.moveTo(0.4, 0);
+    s.lineTo(-(DEPTH - 0.2), 0);
+    s.lineTo(-(DEPTH - 0.2), rise);
+    s.lineTo(0.4, 0);
+    return new THREE.ShapeGeometry(s);
+  }, []);
+  return (
+    <group position={[0, top, 0]}>
+      <mesh position={[0, rise / 2, 0.4 - run / 2]} rotation-x={-(Math.PI / 2 - angle)} material={tiles}>
+        <planeGeometry args={[length + 0.25, slope]} />
+      </mesh>
+      {[-1, 1].map((e) => (
+        <mesh key={e} geometry={gable} position={[e * (length / 2 + 0.12), 0, 0]} rotation-y={-Math.PI / 2} material={brick} />
+      ))}
+      {Array.from({ length: chimneys }, (_, i) => {
+        const x = chimneys === 1 ? length / 4 : (i ? 1 : -1) * (length / 3);
+        return (
+          <group key={i} position={[x, rise * 0.65, -run * 0.55]}>
+            <mesh position={[0, 0.55, 0]} material={brick}>
+              <boxGeometry args={[0.55, 1.5, 0.55]} />
+            </mesh>
+            <mesh position={[0, 1.33, 0]} material={mat().white}>
+              <boxGeometry args={[0.66, 0.08, 0.66]} />
+            </mesh>
+            {[-0.12, 0.12].map((px) => (
+              <mesh key={px} position={[px, 1.5, 0]}>
+                <cylinderGeometry args={[0.08, 0.09, 0.3, 10]} />
+                <meshStandardMaterial color="#9c5a3c" roughness={0.8} />
+              </mesh>
+            ))}
+          </group>
+        );
+      })}
+    </group>
+  );
+}
+
+/**
+ * One window: a dim room behind half-drawn curtains, reflective glass, a white frame with a sill
+ * and a small pediment, painted shutters and sometimes a box of shrubs. `tall` is a French window
+ * opening onto a balcony.
+ */
+function Window({ position, tall, trim, shutters, flowers }: { position: [number, number, number]; tall: boolean; trim: string; shutters: boolean; flowers: boolean }) {
+  const paint = usePaint(trim);
+  const { scene: box } = useGLTF("/street/models/planter_box_01/planter_box_01.gltf");
+  const { scene: shrubs } = useGLTF("/street/models/shrub_03/shrub_03.gltf");
+  const w = 0.9;
+  const h = tall ? 2.0 : 1.55;
+  const m = mat();
+  return (
+    <group position={position}>
+      <mesh position={[0, 0, 0.004]} material={m.room} userData={{ noShadow: true }}>
+        <planeGeometry args={[w, h]} />
+      </mesh>
+      {[-1, 1].map((e) => (
+        <mesh key={e} position={[e * (w / 2 - 0.14), 0.02, 0.008]} material={m.curtain} userData={{ noShadow: true }}>
+          <planeGeometry args={[0.28, h - 0.06]} />
+        </mesh>
+      ))}
+      <mesh position={[0, 0, 0.012]} material={m.windowGlass} userData={{ noShadow: true }}>
+        <planeGeometry args={[w, h]} />
+      </mesh>
+      {[
+        [0, h / 2 + 0.04, w + 0.16, 0.08],
+        [0, -h / 2 - 0.04, w + 0.16, 0.08],
+        [-w / 2 - 0.04, 0, 0.08, h + 0.16],
+        [w / 2 + 0.04, 0, 0.08, h + 0.16],
+        [0, h * 0.18, w, 0.035],
+        [0, 0, 0.035, h],
+      ].map(([x, y, bw, bh], k) => (
+        <mesh key={k} position={[x, y, 0.04]} material={m.white}>
+          <boxGeometry args={[bw, bh, 0.07]} />
+        </mesh>
+      ))}
+      {!tall && (
+        <mesh position={[0, -h / 2 - 0.1, 0.1]} material={m.white}>
+          <boxGeometry args={[w + 0.32, 0.07, 0.22]} />
+        </mesh>
+      )}
+      <mesh position={[0, h / 2 + 0.17, 0.08]} material={m.white}>
+        <boxGeometry args={[w + 0.34, 0.12, 0.18]} />
+      </mesh>
+      {shutters &&
+        [-1, 1].map((e) => (
+          <mesh key={e} position={[e * (w / 2 + 0.27), 0, 0.03]} material={paint}>
+            <boxGeometry args={[0.44, h + 0.06, 0.04]} />
+          </mesh>
+        ))}
+      {flowers && (
+        <group position={[0, -h / 2 - 0.08, 0.22]}>
+          <primitive object={box.clone()} scale={0.92} />
+          <primitive object={shrubs.clone()} position={[-0.38, 0.33, 0]} scale={0.8} />
+        </group>
+      )}
+    </group>
+  );
+}
+
+/** A long first-floor balcony: a stone slab on brackets and a wrought-iron railing. */
+function Balcony({ length, y }: { length: number; y: number }) {
+  const bars = useRef<THREE.InstancedMesh>(null);
+  const count = Math.max(2, Math.floor(length / 0.13));
+  const slab = useSurface("large_sandstone_blocks", [length / 2, 0.2], "#e8dccb");
+  useLayoutEffect(() => {
+    if (!bars.current) return;
+    const m = new THREE.Matrix4();
+    for (let i = 0; i < count; i++) {
+      m.makeTranslation(-length / 2 + (length / (count - 1)) * i, y + 0.55, 0.62);
+      bars.current.setMatrixAt(i, m);
+    }
+    bars.current.instanceMatrix.needsUpdate = true;
+  }, [count, length, y]);
+  return (
+    <group>
+      <mesh position={[0, y, 0.35]} material={slab}>
+        <boxGeometry args={[length + 0.1, 0.14, 0.7]} />
+      </mesh>
+      {[-1, -0.33, 0.33, 1].map((k) => (
+        <mesh key={k} position={[k * (length / 2 - 0.1), y - 0.18, 0.2]} material={slab}>
+          <boxGeometry args={[0.12, 0.24, 0.4]} />
+        </mesh>
+      ))}
+      <instancedMesh ref={bars} args={[undefined, mat().iron, count]}>
+        <cylinderGeometry args={[0.011, 0.011, 0.9, 6]} />
+      </instancedMesh>
+      {[y + 1.02, y + 0.12].map((ry) => (
+        <mesh key={ry} position={[0, ry, 0.62]} material={mat().iron}>
+          <boxGeometry args={[length, 0.035, 0.05]} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/** A building without a shop: a stone base, a front door and windows, and the building above. */
 function Building({ side, z0, z1, look }: { side: Side; z0: number; z1: number; look: number }) {
   const length = z0 - z1;
-  const colours = FACADES[look % FACADES.length];
-  const ground = useSurface("white_stucco", [Math.max(0.3, length / 3), GROUND / 3], colours.wall);
-  const door = usePaint(colours.trim);
+  const c = character(look);
+  const ground = useSurface(c.finish === "brick" ? "brick_wall_001" : "white_stucco", [Math.max(0.3, length / 3), GROUND / 3], c.finish === "brick" ? "#ffffff" : c.wall);
+  const base = useSurface("large_sandstone_blocks", [Math.max(0.3, length / 2), 0.3], "#e3d7c5");
+  const door = usePaint(c.trim);
   if (length < 0.4) return null;
+  const windows = length > 4 ? [-length / 4 - 0.3, length / 4 + 0.3] : [];
   return (
     <group position={[side * STREET.frontX, 0, (z0 + z1) / 2]} rotation-y={side > 0 ? -Math.PI / 2 : Math.PI / 2}>
-      <mesh position={[0, GROUND / 2, -0.2]} material={ground}>
-        <boxGeometry args={[length, GROUND, 0.4]} />
+      <mesh position={[0, GROUND / 2, -DEPTH / 2]} material={ground}>
+        <boxGeometry args={[length, GROUND, DEPTH]} />
+      </mesh>
+      <mesh position={[0, 0.35, 0.03]} material={base}>
+        <boxGeometry args={[length, 0.7, 0.08]} />
+      </mesh>
+      <mesh position={[0, GROUND / 2, 0.003]} material={mat().grime} userData={{ noShadow: true }}>
+        <planeGeometry args={[length, GROUND]} />
       </mesh>
       {length > 2.2 && (
         <group>
-          <mesh position={[0, 1.25, 0.02]} material={door}>
-            <boxGeometry args={[1.1, 2.5, 0.06]} />
+          <mesh position={[0, 1.35, 0.02]} material={door}>
+            <boxGeometry args={[1.1, 2.6, 0.06]} />
           </mesh>
-          <mesh position={[0.38, 1.25, 0.07]} material={brass}>
-            <sphereGeometry args={[0.04, 12, 8]} />
+          {[-0.25, 0.25].map((x) => (
+            <mesh key={x} position={[x, 1.75, 0.06]} material={door}>
+              <boxGeometry args={[0.38, 1.0, 0.03]} />
+            </mesh>
+          ))}
+          <mesh position={[0.4, 1.3, 0.08]} material={mat().brass}>
+            <sphereGeometry args={[0.045, 12, 8]} />
           </mesh>
-          <mesh position={[0, 2.6, 0.05]} material={white}>
-            <boxGeometry args={[1.4, 0.16, 0.14]} />
+          <mesh position={[0, 2.95, 0.08]} material={mat().white}>
+            <boxGeometry args={[1.5, 0.16, 0.18]} />
+          </mesh>
+          <mesh position={[0, 0.07, 0.25]} material={base}>
+            <boxGeometry args={[1.5, 0.14, 0.5]} />
           </mesh>
         </group>
       )}
-      <UpperFloors length={length} look={look} from={GROUND} />
+      {windows.map((x) => (
+        <Window key={x} position={[x, 2.05, 0]} tall={false} trim={c.trim} shutters flowers />
+      ))}
+      <Facade length={length} look={look} from={GROUND} />
     </group>
   );
 }
 
-/** The gateway at the start: marble pillars and a dark beam carrying the street's name in gold. */
+/** The gateway at the start: sandstone pillars and a dark beam carrying the street's name in gold. */
 function Gateway() {
-  const marble = useSurface("marble_01", [0.6, 2.5], "#efe9df");
+  const stone = useSurface("large_sandstone_blocks", [0.6, 2.5], "#efe6d8");
   const beam = usePaint("#2b2520");
   return (
     <group position={[0, 0, STREET.gateZ]}>
       {[-1, 1].map((side) => (
         <group key={side} position={[side * 3.35, 0, 0]}>
-          <mesh position={[0, 2.5, 0]} material={marble}>
+          <mesh position={[0, 2.5, 0]} material={stone}>
             <boxGeometry args={[0.62, 5, 0.62]} />
           </mesh>
-          <mesh position={[0, 0.3, 0]} material={marble}>
+          <mesh position={[0, 0.3, 0]} material={stone}>
             <boxGeometry args={[0.85, 0.6, 0.85]} />
           </mesh>
-          <mesh position={[0, 5.1, 0]} material={marble}>
+          <mesh position={[0, 5.1, 0]} material={stone}>
             <boxGeometry args={[0.8, 0.2, 0.8]} />
           </mesh>
-          <mesh position={[0, 5.42, 0]} material={brass}>
+          <mesh position={[0, 5.42, 0]} material={mat().brass}>
             <sphereGeometry args={[0.2, 20, 14]} />
           </mesh>
         </group>
@@ -472,7 +732,7 @@ function Gateway() {
       <mesh position={[0, 4.45, 0]} material={beam}>
         <boxGeometry args={[7.3, 1.1, 0.42]} />
       </mesh>
-      <mesh position={[0, 4.45, 0.215]} material={brass}>
+      <mesh position={[0, 4.45, 0.215]} material={mat().brass}>
         <boxGeometry args={[6.9, 0.9, 0.01]} />
       </mesh>
       <mesh position={[0, 4.45, 0.222]} material={beam}>
@@ -488,19 +748,23 @@ function Gateway() {
 
 /** The far end: a building closing the street, with the brand painted across it. */
 function EndBuilding({ endZ, brand }: { endZ: number; brand: string }) {
-  const width = STREET.frontX * 2 + 3.2;
-  const plaster = useSurface("white_stucco", [width / 3, ROOF / 3], "#efe2cc");
+  const width = STREET.frontX * 2 + 6.2;
+  const ground = useSurface("white_stucco", [width / 3, GROUND / 3], "#efe2cc");
+  const base = useSurface("large_sandstone_blocks", [width / 2, 0.3], "#e3d7c5");
   return (
     <group position={[0, 0, endZ - 3]}>
-      <mesh position={[0, ROOF / 2, -0.2]} material={plaster}>
-        <boxGeometry args={[width, ROOF, 0.4]} />
+      <mesh position={[0, GROUND / 2, -DEPTH / 2]} material={ground}>
+        <boxGeometry args={[width, GROUND, DEPTH]} />
       </mesh>
-      <UpperFloors length={width} look={0} from={GROUND + 1.2} />
-      <Text font={SERIF} fontSize={0.75} letterSpacing={0.14} position={[0, 3.4, 0.02]} anchorX="center" anchorY="middle">
+      <mesh position={[0, 0.35, 0.03]} material={base}>
+        <boxGeometry args={[width, 0.7, 0.08]} />
+      </mesh>
+      <Facade length={width} look={0} from={GROUND} />
+      <Text font={SERIF} fontSize={0.62} letterSpacing={0.14} position={[0, 2.6, 0.02]} anchorX="center" anchorY="middle">
         {brand.toUpperCase()}
         <meshStandardMaterial color="#2b2520" />
       </Text>
-      <Text font={SANS} fontSize={0.15} letterSpacing={0.42} position={[0, 2.6, 0.02]} anchorX="center" anchorY="middle">
+      <Text font={SANS} fontSize={0.13} letterSpacing={0.42} position={[0, 1.95, 0.02]} anchorX="center" anchorY="middle">
         THANK YOU FOR WALKING THREADLINE STREET
         <meshStandardMaterial color="#7a5a3c" />
       </Text>
@@ -511,29 +775,37 @@ function EndBuilding({ endZ, brand }: { endZ: number; brand: string }) {
 /* ---------------------------------------------------------------- shops */
 
 /**
- * One shop: a painted wooden shop front with the category's name in gold on the fascia, a big
- * lit window where its pieces hang from a brass rail, a striped awning and the upper floors.
- * Built facing +z, then turned to face the street.
+ * One shop: a painted wooden shop front with the category's name in gold on the fascia and on a
+ * hanging sign, a big lit window where its pieces hang from a brass rail, a glazed door, a striped
+ * awning, and the building above. Built facing +z, then turned to face the street.
  */
 function Shop({ shop, prices, onPick, lights }: { shop: StreetShop; prices: Record<string, string>; onPick: (item: StoreItem, rect: PickRect) => void; lights: boolean }) {
-  const colours = FACADES[shop.look % FACADES.length];
+  const c = character(shop.look);
   const length = shop.z0 - shop.z1;
   const mid = (shop.z0 + shop.z1) / 2;
-  const post = 0.45;
-  const inner = length - 2 * post;
-  const paint = usePaint(colours.trim);
-  const stripes = useStripes(colours.trim, inner);
-  const floor = useSurface("oak_wood_planks", [inner / 2, 0.6]);
-  const marble = useSurface("marble_01", [inner / 2, 0.1], "#e8e2d8");
-  const inside = useSurface("plastered_wall_04", [inner / 2.5, 1], "#f7efe2");
-  const mullions = Math.max(1, Math.round(inner / 1.9));
   const flip = shop.side > 0 ? 1 : -1;
-  const { scene: lamp } = useGLTF("/street/models/street_lamp_02/street_lamp_02.gltf");
+  const local = (z: number) => (z - mid) * flip;
+  const post = STREET.pillar;
+  // Window from the near post to the door; the door sits at the far end.
+  const wa = local(shop.z0 - post);
+  const wb = local(shop.z1 + post + STREET.door);
+  const wx = (wa + wb) / 2;
+  const ww = Math.abs(wa - wb) - 0.12;
+  const dx = local(shop.z1 + post + STREET.door / 2);
+  const signX = local(shop.z0 - post / 2);
+  const paint = usePaint(c.trim);
+  const stripes = useStripes(c.trim, ww);
+  const floor = useSurface("oak_wood_planks", [ww / 2, 0.6]);
+  const marble = useSurface("marble_01", [length / 2, 0.1], "#e8e2d8");
+  const inside = useSurface("plastered_wall_04", [ww / 2.5, 1], "#f7efe2");
+  const mullions = Math.max(1, Math.round(ww / 1.9));
+  const { scene: lantern } = useGLTF("/street/models/street_lamp_02/street_lamp_02.gltf");
+  const m = mat();
   return (
     <group position={[shop.side * STREET.frontX, 0, mid]} rotation-y={shop.side > 0 ? -Math.PI / 2 : Math.PI / 2}>
-      {/* Shop front: posts with capitals, stall riser on a marble step, fascia with the name, cornice. */}
-      {[-1, 1].map((e) => (
-        <group key={e} position={[e * (length / 2 - post / 2), 0, 0]}>
+      {/* Posts at both ends and between the window and the door. */}
+      {[-(length / 2 - post / 2), length / 2 - post / 2].map((x) => (
+        <group key={x} position={[x, 0, 0]}>
           <mesh position={[0, GROUND / 2, -0.05]} material={paint}>
             <boxGeometry args={[post, GROUND, 0.5]} />
           </mesh>
@@ -542,25 +814,29 @@ function Shop({ shop, prices, onPick, lights }: { shop: StreetShop; prices: Reco
           </mesh>
         </group>
       ))}
-      <mesh position={[0, 0.07, 0.04]} material={marble}>
-        <boxGeometry args={[inner, 0.14, 0.42]} />
+      <mesh position={[local(shop.z1 + post + STREET.door), 1.5, 0]} material={paint}>
+        <boxGeometry args={[0.14, 3, 0.3]} />
       </mesh>
-      <mesh position={[0, 0.38, -0.02]} material={paint}>
-        <boxGeometry args={[inner, 0.5, 0.3]} />
+      {/* Marble step along the front, the stall riser under the window, the fascia with the name, the cornice. */}
+      <mesh position={[0, 0.07, 0.06]} material={marble}>
+        <boxGeometry args={[length - 2 * post, 0.14, 0.46]} />
       </mesh>
-      <mesh position={[0, 0.66, 0.02]} material={paint}>
-        <boxGeometry args={[inner, 0.06, 0.38]} />
+      <mesh position={[wx, 0.38, -0.02]} material={paint}>
+        <boxGeometry args={[ww, 0.5, 0.3]} />
+      </mesh>
+      <mesh position={[wx, 0.66, 0.02]} material={paint}>
+        <boxGeometry args={[ww, 0.06, 0.38]} />
       </mesh>
       <mesh position={[0, 3.35, 0]} material={paint}>
         <boxGeometry args={[length, 0.86, 0.36]} />
       </mesh>
-      <mesh position={[0, 3.35, 0.185]} material={brass}>
-        <boxGeometry args={[inner - 0.2, 0.62, 0.01]} />
+      <mesh position={[0, 3.35, 0.185]} material={m.brass}>
+        <boxGeometry args={[length - 2 * post - 0.2, 0.62, 0.01]} />
       </mesh>
       <mesh position={[0, 3.35, 0.19]} material={paint}>
-        <boxGeometry args={[inner - 0.3, 0.54, 0.01]} />
+        <boxGeometry args={[length - 2 * post - 0.3, 0.54, 0.01]} />
       </mesh>
-      <Text font={SERIF} fontSize={0.3} letterSpacing={0.14} maxWidth={inner - 0.6} position={[0, 3.37, 0.2]} anchorX="center" anchorY="middle" textAlign="center">
+      <Text font={SERIF} fontSize={0.3} letterSpacing={0.14} maxWidth={length - 2 * post - 0.6} position={[0, 3.37, 0.2]} anchorX="center" anchorY="middle" textAlign="center">
         {shop.title.toUpperCase()}
         <meshStandardMaterial color={GOLD} metalness={0.8} roughness={0.3} emissive="#6e5020" emissiveIntensity={0.35} />
       </Text>
@@ -570,98 +846,167 @@ function Shop({ shop, prices, onPick, lights }: { shop: StreetShop; prices: Reco
 
       {/* The window: glazing bars, the glass, and the lit display behind it. */}
       {Array.from({ length: mullions - 1 }, (_, i) => (
-        <mesh key={i} position={[-inner / 2 + (inner / mullions) * (i + 1), 1.83, 0.03]} material={paint}>
+        <mesh key={i} position={[wx - ww / 2 + (ww / mullions) * (i + 1), 1.83, 0.03]} material={paint}>
           <boxGeometry args={[0.06, 2.3, 0.08]} />
         </mesh>
       ))}
-      <mesh position={[0, 2.86, 0.03]} material={paint}>
-        <boxGeometry args={[inner, 0.06, 0.08]} />
+      <mesh position={[wx, 2.86, 0.03]} material={paint}>
+        <boxGeometry args={[ww, 0.06, 0.08]} />
       </mesh>
-      <mesh position={[0, 1.8, 0.01]} material={glass} userData={{ noShadow: true }}>
-        <planeGeometry args={[inner, 2.3]} />
+      <mesh position={[wx, 1.8, 0.01]} material={m.shopGlass} userData={{ noShadow: true }}>
+        <planeGeometry args={[ww, 2.3]} />
       </mesh>
-      <mesh position={[0, 0.7, -0.6]} material={floor}>
-        <boxGeometry args={[inner, 0.04, 1.2]} />
+      <mesh position={[wx, 0.7, -0.6]} material={floor}>
+        <boxGeometry args={[ww, 0.04, 1.2]} />
       </mesh>
-      <mesh position={[0, 1.85, -1.2]} material={inside}>
-        <planeGeometry args={[inner, 2.4]} />
+      <mesh position={[wx, 1.85, -1.2]} material={inside}>
+        <planeGeometry args={[ww, 2.4]} />
       </mesh>
       {[-1, 1].map((e) => (
-        <mesh key={e} position={[e * (inner / 2), 1.85, -0.6]} rotation-y={-e * (Math.PI / 2)} material={inside}>
+        <mesh key={e} position={[wx + e * (ww / 2), 1.85, -0.6]} rotation-y={-e * (Math.PI / 2)} material={inside}>
           <planeGeometry args={[1.2, 2.4]} />
         </mesh>
       ))}
-      <mesh position={[0, 3.05, -0.6]} rotation-x={Math.PI / 2} material={inside}>
-        <planeGeometry args={[inner, 1.2]} />
+      <mesh position={[wx, 3.05, -0.6]} rotation-x={Math.PI / 2} material={inside}>
+        <planeGeometry args={[ww, 1.2]} />
       </mesh>
-      {/* Warm shop light on the pieces (only where the device can afford real lights). */}
       {lights ? (
-        <pointLight position={[0, 2.9, -0.2]} intensity={6} distance={5} decay={1.8} color="#ffd9a8" />
+        <pointLight position={[wx, 2.9, -0.2]} intensity={6} distance={5} decay={1.8} color="#ffd9a8" />
       ) : (
-        <mesh position={[0, 1.85, -1.19]} userData={{ noShadow: true }}>
-          <planeGeometry args={[inner, 2.4]} />
+        <mesh position={[wx, 1.85, -1.19]} userData={{ noShadow: true }}>
+          <planeGeometry args={[ww, 2.4]} />
           <meshBasicMaterial color="#fff3df" transparent opacity={0.25} />
         </mesh>
       )}
-      <mesh position={[0, RAIL_Y, -0.5]} rotation-z={Math.PI / 2} material={brass}>
-        <cylinderGeometry args={[0.018, 0.018, inner - 0.3, 12]} />
+      <mesh position={[wx, RAIL_Y, -0.5]} rotation-z={Math.PI / 2} material={m.brass}>
+        <cylinderGeometry args={[0.018, 0.018, ww - 0.3, 12]} />
       </mesh>
       {[-1, 1].map((e) => (
-        <mesh key={e} position={[e * (inner / 2 - 0.2), (RAIL_Y + 3.05) / 2, -0.5]} material={brass}>
+        <mesh key={e} position={[wx + e * (ww / 2 - 0.2), (RAIL_Y + 3.05) / 2, -0.5]} material={m.brass}>
           <cylinderGeometry args={[0.01, 0.01, 3.05 - RAIL_Y, 8]} />
         </mesh>
       ))}
 
-      {/* Striped awning. */}
-      <group position={[0, 2.98, 0.2]} rotation-x={0.42}>
-        <mesh position={[0, 0, 0.65]} rotation-x={-Math.PI / 2} material={stripes}>
-          <planeGeometry args={[inner, 1.3]} />
+      {/* The door: a dark lobby, a glazed panelled door with a brass handle, and a fanlight. */}
+      <group position={[dx, 0, 0]}>
+        <mesh position={[0, 1.45, -0.35]} material={m.room}>
+          <boxGeometry args={[1.0, 2.9, 0.05]} />
         </mesh>
-        <mesh position={[0, -0.1, 1.3]} material={stripes}>
-          <boxGeometry args={[inner, 0.2, 0.015]} />
+        <mesh position={[0, 1.3, -0.25]} material={paint}>
+          <boxGeometry args={[0.96, 2.4, 0.06]} />
+        </mesh>
+        <mesh position={[0, 1.7, -0.215]} material={m.windowGlass} userData={{ noShadow: true }}>
+          <planeGeometry args={[0.66, 1.2]} />
+        </mesh>
+        <mesh position={[0, 0.65, -0.215]} material={paint}>
+          <boxGeometry args={[0.66, 0.6, 0.02]} />
+        </mesh>
+        <mesh position={[0.36, 1.25, -0.19]} material={m.brass}>
+          <boxGeometry args={[0.03, 0.32, 0.04]} />
+        </mesh>
+        <mesh position={[0, 2.78, -0.22]} material={m.windowGlass} userData={{ noShadow: true }}>
+          <planeGeometry args={[0.96, 0.38]} />
         </mesh>
       </group>
-      {/* A wall lantern on the first post. */}
-      <primitive object={lamp.clone()} position={[length / 2 - post / 2, 2.55, 0.2]} scale={0.8} />
 
-      <UpperFloors length={length} look={shop.look} from={GROUND} />
+      {/* Striped awning over the window. */}
+      <group position={[wx, 2.98, 0.2]} rotation-x={0.42}>
+        <mesh position={[0, 0, 0.65]} rotation-x={-Math.PI / 2} material={stripes}>
+          <planeGeometry args={[ww, 1.3]} />
+        </mesh>
+        <mesh position={[0, -0.1, 1.3]} material={stripes}>
+          <boxGeometry args={[ww, 0.2, 0.015]} />
+        </mesh>
+      </group>
+      {/* A hanging sign on an iron bracket, readable from down the street, and a lantern. */}
+      <group position={[signX, 4.45, 0]}>
+        <mesh position={[0, 0.32, 0.55]} material={m.iron}>
+          <boxGeometry args={[0.04, 0.04, 1.1]} />
+        </mesh>
+        <group position={[0, 0, 0.62]} rotation-y={Math.PI / 2}>
+          <mesh material={paint}>
+            <boxGeometry args={[0.8, 0.52, 0.05]} />
+          </mesh>
+          {[0.03, -0.03].map((z) => (
+            <Text key={z} font={SERIF} fontSize={0.075} maxWidth={0.66} textAlign="center" position={[0, 0, z]} rotation-y={z > 0 ? 0 : Math.PI} anchorX="center" anchorY="middle">
+              {shop.title.toUpperCase()}
+              <meshStandardMaterial color={GOLD} metalness={0.8} roughness={0.3} />
+            </Text>
+          ))}
+        </group>
+      </group>
+      <primitive object={lantern.clone()} position={[local(shop.z1 + post / 2), 2.5, 0.2]} scale={0.8} />
+
+      <Facade length={length} look={shop.look} from={GROUND} />
 
       {shop.items.map(({ item, z }) => (
-        <Garment key={item.slug} item={item} x={(z - mid) * flip} price={prices[item.slug] ?? ""} onPick={onPick} />
+        <Garment key={item.slug} item={item} x={local(z)} price={prices[item.slug] ?? ""} onPick={onPick} />
       ))}
     </group>
   );
 }
 
-/** Pavement life: potted plants by the shop posts and café tables. */
+/** Pavement life: street lamps between the shops, bollards along the kerb, potted plants by the doors, café tables. */
 function Props({ shops, endZ }: { shops: StreetShop[]; endZ: number }) {
   const { scene: plant } = useGLTF("/street/models/potted_plant_02/potted_plant_02.gltf");
   const { scene: cafe } = useGLTF("/street/models/outdoor_table_chair_set_01/outdoor_table_chair_set_01.gltf");
-  const items = useMemo(() => {
-    const out: { kind: "plant" | "cafe"; position: [number, number, number]; rotation: number }[] = [];
-    shops.forEach((s, i) => {
-      const x = s.side * (STREET.frontX - 0.55);
-      out.push({ kind: "plant", position: [x, 0.14, s.z1 + 0.35], rotation: i });
-      out.push({ kind: "plant", position: [x, 0.14, s.z0 - 0.35], rotation: i + 1 });
-    });
-    out.push({ kind: "cafe", position: [-(STREET.frontX - 1.0), 0.14, STREET.startZ + 1.2], rotation: 0.3 });
-    out.push({ kind: "cafe", position: [STREET.frontX - 1.0, 0.14, Math.max(endZ + 2, -8)], rotation: -0.4 });
-    return out;
+  const { scene: lamp } = useGLTF("/street/models/street_lamp_01/street_lamp_01.gltf");
+  const bollards = useRef<THREE.InstancedMesh>(null);
+  const caps = useRef<THREE.InstancedMesh>(null);
+
+  const layout = useMemo(() => {
+    const lamps: [number, number, number][] = [];
+    const plants: { position: [number, number, number]; rotation: number }[] = [];
+    for (const [i, s] of shops.entries()) {
+      // Lamps stand between shops, so they never block a window.
+      lamps.push([s.side * (STREET.kerbX + 0.4), 0.14, s.z1 - STREET.alley / 2]);
+      plants.push({ position: [s.side * (STREET.frontX - 0.5), 0.14, s.z0 - 0.3], rotation: i });
+    }
+    lamps.push([STREET.kerbX + 0.4, 0.14, STREET.gateZ - 1.2], [-(STREET.kerbX + 0.4), 0.14, STREET.gateZ - 1.2]);
+    const near = lamps.map((p) => p[2]);
+    const posts: [number, number, number][] = [];
+    for (const side of [-1, 1])
+      for (let z = STREET.gateZ - 2.4; z > endZ + 2; z -= 2.6) if (!near.some((n) => Math.abs(n - z) < 1.1)) posts.push([side * (STREET.kerbX + 0.3), 0.14, z]);
+    return { lamps, plants, posts };
   }, [shops, endZ]);
-  const models = { plant, cafe };
+
+  useLayoutEffect(() => {
+    const m = new THREE.Matrix4();
+    layout.posts.forEach(([x, y, z], i) => {
+      bollards.current?.setMatrixAt(i, m.makeTranslation(x, y + 0.42, z));
+      caps.current?.setMatrixAt(i, m.makeTranslation(x, y + 0.88, z));
+    });
+    if (bollards.current) bollards.current.instanceMatrix.needsUpdate = true;
+    if (caps.current) caps.current.instanceMatrix.needsUpdate = true;
+  }, [layout]);
+
   return (
     <>
-      {items.map((p, i) => (
-        <primitive key={i} object={models[p.kind].clone()} position={p.position} rotation-y={p.rotation} />
+      {layout.lamps.map((p, i) => (
+        <primitive key={`l${i}`} object={lamp.clone()} position={p} />
       ))}
+      {layout.plants.map((p, i) => (
+        <primitive key={`p${i}`} object={plant.clone()} position={p.position} rotation-y={p.rotation} />
+      ))}
+      <primitive object={cafe.clone()} position={[-(STREET.frontX - 1.0), 0.14, STREET.startZ + 1.2]} rotation-y={0.3} />
+      <primitive object={cafe.clone()} position={[STREET.frontX - 1.0, 0.14, Math.max(endZ + 2, -8)]} rotation-y={-0.4} />
+      {layout.posts.length > 0 && (
+        <>
+          <instancedMesh ref={bollards} args={[undefined, mat().iron, layout.posts.length]}>
+            <cylinderGeometry args={[0.07, 0.085, 0.84, 12]} />
+          </instancedMesh>
+          <instancedMesh ref={caps} args={[undefined, mat().iron, layout.posts.length]}>
+            <sphereGeometry args={[0.085, 12, 8]} />
+          </instancedMesh>
+        </>
+      )}
     </>
   );
 }
 
-useGLTF.preload("/street/models/street_lamp_02/street_lamp_02.gltf");
-useGLTF.preload("/street/models/planter_box_01/planter_box_01.gltf");
-useGLTF.preload("/street/models/potted_plant_02/potted_plant_02.gltf");
-useGLTF.preload("/street/models/outdoor_table_chair_set_01/outdoor_table_chair_set_01.gltf");
+for (const m of ["street_lamp_01", "street_lamp_02", "planter_box_01", "shrub_03", "potted_plant_02", "outdoor_table_chair_set_01"]) {
+  useGLTF.preload(`/street/models/${m}/${m}.gltf`);
+}
 
 /* ---------------------------------------------------------------- hanging pieces */
 
@@ -722,7 +1067,7 @@ function GarmentWithImage(props: { item: StoreItem; x: number; url: string; cuto
     <group position={[props.x, RAIL_Y, -0.5]}>
       <group ref={swing}>
         {/* Hanger: a brass hook over the rail and a wooden bar. */}
-        <mesh position={[0, 0.03, 0]} rotation-x={Math.PI / 2} material={brass} userData={{ noShadow: true }}>
+        <mesh position={[0, 0.03, 0]} rotation-x={Math.PI / 2} material={mat().brass} userData={{ noShadow: true }}>
           <torusGeometry args={[0.035, 0.006, 6, 16, Math.PI * 1.3]} />
         </mesh>
         <mesh position={[0, -0.07, 0.01]} userData={{ noShadow: true }}>

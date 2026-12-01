@@ -1,4 +1,4 @@
 Assets from Poly Haven (https://polyhaven.com), CC0 public domain.
-Textures: white_stucco, plastered_wall_04, brick_wall_001, cobblestone_floor_001, concrete_pavement, oak_wood_planks, marble_01.
-Models: street_lamp_02, potted_plant_02, planter_box_01, outdoor_table_chair_set_01.
-Sky: kloofendal_48d_partly_cloudy_puresky.
+Textures: white_stucco, clay_roof_tiles, grey_roof_tiles, large_sandstone_blocks, rough_plaster_brick, plastered_wall_04, brick_wall_001, cobblestone_floor_001, concrete_pavement, oak_wood_planks, marble_01.
+Models: street_lamp_01, street_lamp_02, shrub_03, potted_plant_02, planter_box_01, outdoor_table_chair_set_01.
+Skies: kloofendal_48d_partly_cloudy_puresky, industrial_sunset_puresky.
