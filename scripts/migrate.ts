@@ -20,6 +20,11 @@ if (process.argv[1]?.endsWith("migrate.ts")) {
     process.argv[2] === "--test"
       ? process.env.TEST_DATABASE_URL
       : process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL;
+  // Vercel builds may not see the database URL; skip there rather than fail the deploy.
+  if (!url && process.env.VERCEL) {
+    console.warn("Database URL is not set during the build; skipping migrations");
+    process.exit(0);
+  }
   if (!url) throw new Error("Database URL is not set");
   runMigrations(url)
     .then(() => console.log("Migrations applied"))
