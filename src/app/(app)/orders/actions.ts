@@ -14,6 +14,9 @@ export async function transitionOrderAction(input: unknown) {
     revalidatePath(`/orders/${data.id}`);
     revalidatePath("/orders");
     revalidatePath("/inventory");
+    revalidatePath("/stocks");
+    revalidatePath("/capital");
+    revalidatePath("/dashboard");
     return res;
   });
 }

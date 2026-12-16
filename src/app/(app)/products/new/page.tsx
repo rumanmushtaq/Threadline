@@ -5,13 +5,16 @@ import { requirePageUser } from "@/server/auth/current";
 import { db } from "@/server/db";
 import { listCategories } from "@/server/products";
 import { getSettings } from "@/server/settings";
+import { getSizeCatalog } from "@/server/sizes";
 import { ProductWizard } from "./product-wizard";
 
 export const metadata: Metadata = { title: "Create product" };
 
-export default async function NewProductPage() {
+export default async function NewProductPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await requirePageUser("product.create");
-  const [categories, settings] = await Promise.all([listCategories(db), getSettings(db)]);
+  const params = await searchParams;
+  const initialCategoryId = typeof params.categoryId === "string" && /^[0-9a-f-]{36}$/i.test(params.categoryId) ? params.categoryId : null;
+  const [categories, settings, sizeCatalog] = await Promise.all([listCategories(db), getSettings(db), getSizeCatalog(db)]);
   const ai = aiConfigured();
   return (
     <>
@@ -19,7 +22,14 @@ export default async function NewProductPage() {
         title="Create a product"
         description={`Six quick steps. The SKU${ai ? ", public link and AI photos are" : " and public link are"} created for you after saving.`}
       />
-      <ProductWizard categories={categories} currency={settings.currencySymbol} aiEnabled={ai} />
+      <ProductWizard
+        categories={categories}
+        currency={settings.currencySymbol}
+        aiEnabled={ai}
+        sizesByAudience={sizeCatalog.byAudience}
+        sizeLabels={sizeCatalog.labels}
+        initialCategoryId={initialCategoryId}
+      />
     </>
   );
 }

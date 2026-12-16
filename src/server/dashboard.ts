@@ -2,6 +2,7 @@ import { desc, eq, sql } from "drizzle-orm";
 import type { Executor } from "./db";
 import { activityLogs, orders, productImages, products, users } from "./db/schema";
 import { getSettings } from "./settings";
+import { getCapitalSummary } from "./capital";
 import { BUSINESS_TZ, type ResolvedRange } from "./date-range";
 import { fileUrl } from "./storage";
 
@@ -110,7 +111,7 @@ async function movementInRange(db: Executor, range: ResolvedRange) {
 /** Every number on the dashboard comes from these queries — nothing is estimated client-side. */
 export async function dashboardData(db: Executor, opts: { includeOrders: boolean; range: ResolvedRange }) {
   // Independent queries run at once: the page waits for the slowest one, not the sum of all.
-  const [settings, stockRows, orderRows, money, movement, byCategory, byAudience, recentProducts, recentAi, recentOrders, recentActivity, lowStock] =
+  const [settings, stockRows, orderRows, money, capital, movement, byCategory, byAudience, recentProducts, recentAi, recentOrders, recentActivity, lowStock] =
     await Promise.all([
       getSettings(db),
       db.execute<Record<string, Num>>(sql`
@@ -137,6 +138,7 @@ export async function dashboardData(db: Executor, opts: { includeOrders: boolean
         ? db.execute<Record<string, Num>>(sql`SELECT count(*) AS total, count(*) FILTER (WHERE status = 'pending') AS pending FROM orders`)
         : null,
       opts.includeOrders ? moneyInRange(db, opts.range) : null,
+      opts.includeOrders ? getCapitalSummary(db) : null,
       movementInRange(db, opts.range),
       db.execute<{ name: string; products: Num; pieces: Num }>(sql`
         SELECT coalesce(c.name, 'Uncategorized') AS name, count(DISTINCT p.id) AS products, coalesce(sum(ps.on_hand), 0) AS pieces
@@ -218,6 +220,7 @@ export async function dashboardData(db: Executor, opts: { includeOrders: boolean
       pendingOrders: n(orderStats?.pending ?? 0),
     },
     money,
+    capital,
     movement,
     byCategory: byCategory.rows.map((r) => ({ name: r.name, products: n(r.products), pieces: n(r.pieces) })),
     byAudience: byAudience.rows.map((r) => ({ audience: r.audience, pieces: n(r.pieces) })),

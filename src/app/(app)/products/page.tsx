@@ -8,6 +8,7 @@ import { can } from "@/server/auth/permissions";
 import { db } from "@/server/db";
 import { listCategories, listProducts, productFiltersSchema } from "@/server/products";
 import { getSettings } from "@/server/settings";
+import { getSizeCatalog } from "@/server/sizes";
 import { businessToday } from "@/server/date-range";
 import { saleOptions } from "@/server/shop-sales";
 import { ProductFiltersBar } from "./product-filters";
@@ -21,11 +22,12 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   const params = await searchParams;
   const filters = productFiltersSchema.parse(params);
   const view = params.view === "list" ? "list" : "grid";
-  const [result, categories, settings, sellable] = await Promise.all([
+  const [result, categories, settings, sellable, sizeCatalog] = await Promise.all([
     listProducts(db, filters),
     listCategories(db),
     getSettings(db),
     can(user.role, "sale.record") ? saleOptions(db) : null,
+    getSizeCatalog(db),
   ]);
   const filtered = Object.entries(filters).some(([k, v]) => v !== undefined && !(k === "page" && v === 1) && !(k === "status" && v === "active"));
 
@@ -44,7 +46,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
           )
         }
       />
-      <ProductFiltersBar categories={categories} />
+      <ProductFiltersBar categories={categories} sizes={sizeCatalog.codes} />
       {result.rows.length === 0 ? (
         <EmptyState
           icon={Shirt}
@@ -70,6 +72,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
           currency={settings.currencySymbol}
           appUrl={appUrl()}
           view={view}
+          sizesByAudience={sizeCatalog.byAudience}
           // Only this page's products, so the "Sold" form knows each one's sizes and stock.
           sale={sellable ? { options: sellable.filter((o) => result.rows.some((r) => r.id === o.id)), today: businessToday() } : null}
         />

@@ -3,7 +3,7 @@
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { productInputSchema, productUpdateSchema } from "@/lib/validation/product";
+import { buildProductInputSchema, productUpdateSchema } from "@/lib/validation/product";
 import { parseOrThrow, runAction } from "@/server/action";
 import { enqueueGeneration, enqueueMissingCutouts } from "@/server/ai/jobs";
 import { aiConfigured, PROVIDER_LABEL, PROVIDER_NAMES, providerConfigured } from "@/server/ai/provider";
@@ -14,6 +14,7 @@ import { db } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { recordStockMovement, stockMovementSchema } from "@/server/inventory";
 import { createProduct, deleteProduct, setProductArchived, setProductPublished, updateProduct } from "@/server/products";
+import { getSizeCatalog } from "@/server/sizes";
 import { createUploadTicket, limitUploadTickets, resolveUploadedImage, uploadedImageSchema } from "@/server/uploads";
 import { appUrl } from "@/server/app-url";
 
@@ -35,7 +36,8 @@ export async function createProductAction(formData: FormData) {
     } catch {
       throw new AppError("The form data could not be read.", "VALIDATION");
     }
-    const input = parseOrThrow(productInputSchema, raw);
+    const sizeCatalog = await getSizeCatalog(db);
+    const input = parseOrThrow(buildProductInputSchema(sizeCatalog.byAudience), raw);
     const { ip } = await requestMeta();
     let image: Buffer | { storageKey: string; data: Buffer };
     const uploaded = formData.get("upload");
@@ -60,6 +62,8 @@ export async function createProductAction(formData: FormData) {
     // Runs after the response is sent: the user never waits for AI generation.
     after(() => kickWorker());
     revalidatePath("/products");
+    revalidatePath("/stocks");
+    revalidatePath("/capital");
     revalidatePath("/dashboard");
     return { ...created, publicUrl: `${appUrl()}/p/${created.slug}` };
   });
@@ -72,6 +76,7 @@ export async function updateProductAction(input: unknown) {
     await updateProduct(db, user.id, data);
     revalidatePath(`/products/${data.id}`);
     revalidatePath("/products");
+    revalidatePath("/stocks");
     return null;
   });
 }
@@ -85,6 +90,7 @@ export async function setArchivedAction(input: unknown) {
     await setProductArchived(db, user.id, id, value);
     revalidatePath(`/products/${id}`);
     revalidatePath("/products");
+    revalidatePath("/stocks");
     return null;
   });
 }
@@ -96,6 +102,8 @@ export async function deleteProductAction(input: unknown) {
     await deleteProduct(db, user.id, id);
     revalidatePath("/products");
     revalidatePath("/inventory");
+    revalidatePath("/stocks");
+    revalidatePath("/capital");
     revalidatePath("/dashboard");
     revalidatePath("/shop");
     return null;
@@ -120,6 +128,9 @@ export async function stockMovementAction(input: unknown) {
     const applied = await recordStockMovement(db, user.id, data);
     revalidatePath(`/products/${data.productId}`);
     revalidatePath("/inventory");
+    revalidatePath("/stocks");
+    revalidatePath("/capital");
+    revalidatePath("/dashboard");
     return applied;
   });
 }

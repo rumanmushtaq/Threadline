@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AUDIENCES, SIZES, SIZES_BY_AUDIENCE } from "@/lib/sizes";
+import { AUDIENCES, SIZES_BY_AUDIENCE, type Audience } from "@/lib/sizes";
 
 export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
@@ -18,27 +18,28 @@ const wholeNumber = (label: string) =>
   z.number({ error: `Enter the ${label}` }).int("Use a whole number").nonnegative("Cannot be negative");
 
 export const sizeQuantitySchema = z.object({
-  size: z.enum(SIZES),
+  size: z.string().trim().min(1, "Choose a size").max(30),
   quantity: wholeNumber("quantity").max(QUANTITY_MAX),
 });
 
-export const productInputSchema = z
-  .object({
-    name: z.string().trim().min(2, "Enter a product name").max(120, "Keep the name under 120 characters"),
-    description: z
-      .string()
-      .trim()
-      .min(10, "Describe the product in at least 10 characters")
-      .max(DESCRIPTION_MAX, `Keep the description under ${DESCRIPTION_MAX} characters`),
-    categoryId: z.uuid().nullable(),
-    audience: z.enum(AUDIENCES, { error: "Choose Kids, Youth or Adult" }),
-    quantity: wholeNumber("total quantity").min(1, "Quantity must be at least 1").max(QUANTITY_MAX),
-    sizes: z.array(sizeQuantitySchema),
-    purchasePrice: money("purchase price").nonnegative("Cannot be negative"),
-    sellingPrice: money("target sale price").positive("Target sale price must be above 0"),
-  })
-  .superRefine((v, ctx) => {
-    const allowed = SIZES_BY_AUDIENCE[v.audience];
+const baseProductSchema = z.object({
+  name: z.string().trim().min(2, "Enter a product name").max(120, "Keep the name under 120 characters"),
+  description: z
+    .string()
+    .trim()
+    .min(10, "Describe the product in at least 10 characters")
+    .max(DESCRIPTION_MAX, `Keep the description under ${DESCRIPTION_MAX} characters`),
+  categoryId: z.uuid().nullable(),
+  audience: z.enum(AUDIENCES, { error: "Choose Kids, Youth or Adult" }),
+  quantity: wholeNumber("total quantity").min(1, "Quantity must be at least 1").max(QUANTITY_MAX),
+  sizes: z.array(sizeQuantitySchema),
+  purchasePrice: money("purchase price").nonnegative("Cannot be negative"),
+  sellingPrice: money("target sale price").positive("Target sale price must be above 0"),
+});
+
+export function buildProductInputSchema(allowedByAudience: Record<Audience, readonly string[]> = SIZES_BY_AUDIENCE) {
+  return baseProductSchema.superRefine((v, ctx) => {
+    const allowed = allowedByAudience[v.audience] ?? [];
     const seen = new Set<string>();
     for (const row of v.sizes) {
       if (!allowed.includes(row.size)) {
@@ -56,6 +57,9 @@ export const productInputSchema = z
       });
     }
   });
+}
+
+export const productInputSchema = buildProductInputSchema();
 
 export type ProductInput = z.infer<typeof productInputSchema>;
 

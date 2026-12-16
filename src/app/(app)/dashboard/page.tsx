@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Boxes, CircleDollarSign, PackageX, Plus, ShoppingBag, Shirt, Sparkles, TrendingUp, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowRight, Boxes, CircleDollarSign, Landmark, PackageX, Plus, ShoppingBag, Shirt, Sparkles, TrendingUp, Wallet } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Kpi } from "@/components/app/kpi";
@@ -48,6 +48,38 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </>
         }
       />
+
+      {d.capital && (
+        <section className="rounded-xl border bg-card p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground">
+                <Landmark className="size-5" />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Business base balance</p>
+                <p className="text-2xl font-semibold tracking-tight tabular">{formatMoney(d.capital.currentCapitalMinor, cur)}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground tabular">
+              <span>
+                Base <strong className="text-foreground">{formatMoney(d.capital.baseCapitalMinor, cur)}</strong>
+              </span>
+              <span>
+                Purchases <strong className="text-destructive">−{formatMoney(d.capital.purchasesMinor, cur)}</strong>
+              </span>
+              <span>
+                Sales <strong className="text-success">+{formatMoney(d.capital.salesMinor, cur)}</strong>
+              </span>
+              <Button asChild size="sm" variant="outline">
+                <Link href="/capital">
+                  Manage capital <ArrowRight className="size-3.5" />
+                </Link>
+              </Button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {m && (
         <section className="space-y-3">

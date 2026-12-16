@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { SIZES } from "@/lib/sizes";
 
 export const phoneSchema = z
   .string()
@@ -9,7 +8,7 @@ export const phoneSchema = z
 
 export const orderInputSchema = z.object({
   slug: z.string().trim().min(1).max(40),
-  size: z.enum(SIZES, { error: "Choose a size" }),
+  size: z.string().trim().min(1, "Choose a size").max(30),
   quantity: z.number({ error: "Enter a quantity" }).int("Use a whole number").min(1, "At least 1").max(1000),
   customerName: z.string().trim().min(2, "Enter your name").max(80),
   phone: phoneSchema,
@@ -29,7 +28,7 @@ export const bagOrderSchema = orderInputSchema.omit({ slug: true, size: true, qu
     .array(
       z.object({
         slug: z.string().trim().min(1).max(40),
-        size: z.enum(SIZES, { error: "Choose a size" }),
+        size: z.string().trim().min(1, "Choose a size").max(30),
         quantity: z.number().int().min(1).max(1000),
       }),
     )

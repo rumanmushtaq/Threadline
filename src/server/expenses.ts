@@ -3,6 +3,7 @@ import { toMinor } from "@/lib/format";
 import { expenseCategorySchema, expenseInputSchema } from "@/lib/validation/expense";
 import { parseOrThrow } from "./action";
 import { logActivity } from "./activity";
+import { applyCapitalChange } from "./capital";
 import type { Database, Executor } from "./db";
 import { expenseCategories, expenses, users } from "./db/schema";
 import { businessMidday, businessToday, type ResolvedRange } from "./date-range";
@@ -17,11 +18,12 @@ export async function addExpense(db: Database, actorId: string, raw: unknown) {
   return db.transaction(async (tx) => {
     const [cat] = await tx.select().from(expenseCategories).where(eq(expenseCategories.id, input.categoryId));
     if (!cat) throw new AppError("That category no longer exists.", "VALIDATION", { categoryId: ["Choose another category"] });
+    const amountMinor = toMinor(input.amount);
     const [row] = await tx
       .insert(expenses)
       .values({
         categoryId: cat.id,
-        amountMinor: toMinor(input.amount),
+        amountMinor,
         // Today's expenses keep the real time; earlier dates get midday so they land on the right day.
         spentAt: input.spentOn === today ? new Date() : businessMidday(input.spentOn),
         paymentMethod: input.paymentMethod,
@@ -30,12 +32,21 @@ export async function addExpense(db: Database, actorId: string, raw: unknown) {
         recordedBy: actorId,
       })
       .returning({ id: expenses.id, expenseNumber: expenses.expenseNumber });
+    await applyCapitalChange(tx, {
+      type: "expense",
+      amountDeltaMinor: -amountMinor,
+      referenceType: "expense",
+      referenceId: row.id,
+      description: `Expense ${row.expenseNumber}: ${cat.name}${input.paidTo ? ` (${input.paidTo})` : ""}`,
+      note: input.note || null,
+      userId: actorId,
+    });
     await logActivity(tx, {
       userId: actorId,
       action: "expense.added",
       entityType: "expense",
       entityId: row.id,
-      metadata: { expenseNumber: row.expenseNumber, category: cat.name, amount: toMinor(input.amount) },
+      metadata: { expenseNumber: row.expenseNumber, category: cat.name, amount: amountMinor },
     });
     return { ...row, category: cat.name };
   });
@@ -48,8 +59,16 @@ export async function cancelExpense(db: Database, actorId: string, id: string) {
       .update(expenses)
       .set({ cancelledAt: new Date(), cancelledBy: actorId })
       .where(and(eq(expenses.id, id), isNull(expenses.cancelledAt)))
-      .returning({ id: expenses.id, expenseNumber: expenses.expenseNumber });
+      .returning({ id: expenses.id, expenseNumber: expenses.expenseNumber, amountMinor: expenses.amountMinor });
     if (!row) throw new AppError("This expense was not found or is already cancelled.", "CONFLICT");
+    await applyCapitalChange(tx, {
+      type: "expense_reversal",
+      amountDeltaMinor: row.amountMinor,
+      referenceType: "expense",
+      referenceId: row.id,
+      description: `Expense ${row.expenseNumber} cancelled`,
+      userId: actorId,
+    });
     await logActivity(tx, { userId: actorId, action: "expense.cancelled", entityType: "expense", entityId: row.id, metadata: { expenseNumber: row.expenseNumber } });
     return row;
   });

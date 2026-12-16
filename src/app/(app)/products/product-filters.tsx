@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { AUDIENCE_LABEL, AUDIENCES, SIZES } from "@/lib/sizes";
 import { cn } from "@/lib/utils";
 
-export function ProductFiltersBar({ categories }: { categories: { id: string; name: string }[] }) {
+export function ProductFiltersBar({ categories, sizes = SIZES }: { categories: { id: string; name: string }[]; sizes?: readonly string[] }) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -58,7 +58,7 @@ export function ProductFiltersBar({ categories }: { categories: { id: string; na
       </div>
       {select("category", "All categories", categories.map((c) => ({ value: c.id, label: c.name })), "w-44")}
       {select("audience", "All groups", AUDIENCES.map((a) => ({ value: a, label: AUDIENCE_LABEL[a] })))}
-      {select("size", "Any size", SIZES.map((s) => ({ value: s, label: `Size ${s}` })), "w-32")}
+      {select("size", "Any size", sizes.map((s) => ({ value: s, label: `Size ${s}` })), "w-32")}
       {select("stock", "Any stock", [
         { value: "in", label: "In stock" },
         { value: "low", label: "Low stock" },

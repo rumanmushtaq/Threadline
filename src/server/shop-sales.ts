@@ -3,6 +3,7 @@ import { toMinor } from "@/lib/format";
 import { recordSaleSchema, type SaleChannel } from "@/lib/validation/sale";
 import { parseOrThrow } from "./action";
 import { logActivity } from "./activity";
+import { applyCapitalChange } from "./capital";
 import type { Database, Executor } from "./db";
 import { products, productSizes, shopSales } from "./db/schema";
 import { businessMidday, businessToday, type ResolvedRange } from "./date-range";
@@ -62,6 +63,19 @@ export async function recordShopSale(db: Database, actorId: string, raw: unknown
       userId: actorId,
     });
 
+    const saleTotalMinor = toMinor(input.unitPrice) * input.quantity;
+    if (saleTotalMinor > 0) {
+      await applyCapitalChange(tx, {
+        type: "sale_income",
+        amountDeltaMinor: saleTotalMinor,
+        referenceType: "shop_sale",
+        referenceId: sale.id,
+        description: `Shop sale ${sale.saleNumber}: ${product.name} (${input.size}) × ${input.quantity}`,
+        note: input.note || null,
+        userId: actorId,
+      });
+    }
+
     await logActivity(tx, {
       userId: actorId,
       action: "sale.recorded",
@@ -91,6 +105,18 @@ export async function cancelShopSale(db: Database, actorId: string, id: string) 
       reason: `Shop sale ${sale.saleNumber} cancelled`,
       userId: actorId,
     });
+
+    const reversalMinor = sale.unitPriceMinor * sale.quantity;
+    if (reversalMinor > 0) {
+      await applyCapitalChange(tx, {
+        type: "sale_reversal",
+        amountDeltaMinor: -reversalMinor,
+        referenceType: "shop_sale",
+        referenceId: sale.id,
+        description: `Shop sale ${sale.saleNumber} cancelled`,
+        userId: actorId,
+      });
+    }
     await logActivity(tx, {
       userId: actorId,
       action: "sale.cancelled",

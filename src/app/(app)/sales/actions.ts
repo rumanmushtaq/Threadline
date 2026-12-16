@@ -9,6 +9,8 @@ import { cancelShopSale, recordShopSale } from "@/server/shop-sales";
 
 function refresh() {
   revalidatePath("/sales");
+  revalidatePath("/capital");
+  revalidatePath("/stocks");
   revalidatePath("/dashboard");
   revalidatePath("/inventory");
   revalidatePath("/products");

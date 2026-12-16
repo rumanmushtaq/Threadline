@@ -1,9 +1,9 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { SIZES } from "@/lib/sizes";
 import { logActivity } from "./activity";
+import { applyCapitalChange } from "./capital";
 import type { Database, Executor } from "./db";
-import { inventoryTransactions, products, productSizes, users } from "./db/schema";
+import { inventoryTransactions, products, productSizes, sizes as sizesTable, stockBatches, users } from "./db/schema";
 import { AppError } from "./errors";
 
 type TxnType = (typeof inventoryTransactions.$inferInsert)["type"];
@@ -87,7 +87,7 @@ export const stockMovementSchema = z
     kind: z.enum(["stock_in", "adjustment", "stock_out"]),
     reason: z.string().trim().max(300).optional().default(""),
     lines: z
-      .array(z.object({ size: z.enum(SIZES), quantity: z.number().int() }))
+      .array(z.object({ size: z.string().trim().min(1).max(30), quantity: z.number().int() }))
       .min(1, "Enter at least one size"),
   })
   .superRefine((v, ctx) => {
@@ -110,7 +110,15 @@ export type StockMovementInput = z.infer<typeof stockMovementSchema>;
 export async function recordStockMovement(db: Database, actorId: string, input: StockMovementInput) {
   return db.transaction(async (tx) => {
     const [product] = await tx
-      .select({ id: products.id, sku: products.sku, status: products.status })
+      .select({
+        id: products.id,
+        sku: products.sku,
+        name: products.name,
+        status: products.status,
+        categoryId: products.categoryId,
+        purchasePriceMinor: products.purchasePriceMinor,
+        sellingPriceMinor: products.sellingPriceMinor,
+      })
       .from(products)
       .where(eq(products.id, input.productId))
       .for("update");
@@ -125,7 +133,22 @@ export async function recordStockMovement(db: Database, actorId: string, input: 
     const applied: { size: string; delta: number }[] = [];
     for (const line of input.lines) {
       if (line.quantity === 0) continue;
-      const row = sizes.find((s) => s.size === line.size);
+      let row = sizes.find((s) => s.size === line.size);
+      if (!row && input.kind === "stock_in") {
+        const [validSize] = await tx
+          .select({ code: sizesTable.code })
+          .from(sizesTable)
+          .where(and(eq(sizesTable.code, line.size), eq(sizesTable.isActive, true)))
+          .limit(1);
+        if (validSize) {
+          const [created] = await tx
+            .insert(productSizes)
+            .values({ productId: input.productId, size: validSize.code })
+            .returning({ id: productSizes.id, size: productSizes.size });
+          row = created;
+          sizes.push(created);
+        }
+      }
       if (!row) throw new AppError(`Size ${line.size} does not exist for this product.`, "VALIDATION");
       const delta = input.kind === "stock_out" ? -line.quantity : line.quantity;
       await applyStockChange(tx, {
@@ -136,6 +159,37 @@ export async function recordStockMovement(db: Database, actorId: string, input: 
         userId: actorId,
       });
       applied.push({ size: line.size, delta });
+    }
+
+    if (input.kind === "stock_in" && applied.length > 0) {
+      const totalQty = applied.reduce((s, l) => s + l.delta, 0);
+      const totalCostMinor = product.purchasePriceMinor * totalQty;
+      const [batch] = await tx
+        .insert(stockBatches)
+        .values({
+          productId: product.id,
+          categoryId: product.categoryId,
+          quantity: totalQty,
+          unitCostMinor: product.purchasePriceMinor,
+          unitTargetPriceMinor: product.sellingPriceMinor,
+          totalCostMinor,
+          note: input.reason || "Stock added",
+          sizeBreakdown: applied.map((l) => ({ size: l.size, quantity: l.delta })),
+          recordedBy: actorId,
+        })
+        .returning({ id: stockBatches.id, batchNumber: stockBatches.batchNumber });
+
+      if (totalCostMinor > 0) {
+        await applyCapitalChange(tx, {
+          type: "stock_purchase",
+          amountDeltaMinor: -totalCostMinor,
+          referenceType: "stock_batch",
+          referenceId: batch.id,
+          description: `Stock added ${batch.batchNumber}: ${product.name} (${product.sku}) · ${totalQty} pcs`,
+          note: input.reason || null,
+          userId: actorId,
+        });
+      }
     }
 
     await logActivity(tx, {
@@ -199,7 +253,7 @@ export async function listInventory(db: Executor, f: z.infer<typeof inventoryFil
     name: string;
     audience: "kids" | "youth" | "adult";
     category: string | null;
-    size: "XS" | "S" | "M" | "L" | "XL";
+    size: string;
     on_hand: number;
     reserved: number;
     sold: number;
@@ -211,7 +265,7 @@ export async function listInventory(db: Executor, f: z.infer<typeof inventoryFil
       JOIN products p ON p.id = ps.product_id
       LEFT JOIN categories c ON c.id = p.category_id
      WHERE ${where}
-     ORDER BY p.created_at DESC, array_position(ARRAY['XS','S','M','L','XL'], ps.size::text)
+     ORDER BY p.created_at DESC, coalesce((SELECT sz.sort_order FROM sizes sz WHERE sz.code = ps.size LIMIT 1), 9999), ps.size
      LIMIT ${INVENTORY_PAGE} OFFSET ${(page - 1) * INVENTORY_PAGE}`);
 
   const total = rows.rows[0]?.total ?? 0;

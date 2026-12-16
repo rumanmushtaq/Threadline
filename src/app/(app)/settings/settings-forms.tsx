@@ -2,6 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowDownToLine, Check, Download, EyeOff, Loader2, Plus, RefreshCw, Shuffle } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
@@ -266,7 +267,7 @@ export function CategoriesSettings({ categories }: { categories: { id: string; n
         </Button>
       </form>
       <Err m={error} />
-      <div className="flex flex-wrap gap-2">
+      <div className="mt-4 flex flex-wrap gap-2">
         {categories.map((c) => (
           <button
             key={c.id}
@@ -279,6 +280,11 @@ export function CategoriesSettings({ categories }: { categories: { id: string; n
             </Badge>
           </button>
         ))}
+      </div>
+      <div className="mt-4 border-t pt-3">
+        <Link href="/categories" className="text-xs font-medium text-muted-foreground hover:text-foreground hover:underline">
+          Edit, reorder, or delete categories in the Categories module →
+        </Link>
       </div>
     </Section>
   );

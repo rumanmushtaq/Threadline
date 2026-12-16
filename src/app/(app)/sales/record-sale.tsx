@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatMoney } from "@/lib/format";
 import { applyServerErrors } from "@/lib/form-errors";
-import { SIZE_LABEL, type Size } from "@/lib/sizes";
+import { sizeLabel, type Size } from "@/lib/sizes";
 import { recordSaleSchema, type RecordSaleInput } from "@/lib/validation/sale";
 import { recordShopSaleAction } from "./actions";
 
@@ -170,7 +170,7 @@ export function RecordSaleDialog(props: {
                       <SelectContent>
                         {product?.sizes.map((s) => (
                           <SelectItem key={s.size} value={s.size}>
-                            {SIZE_LABEL[s.size]} ({s.size}) · {s.available} left
+                            {sizeLabel(s.size)} ({s.size}) · {s.available} left
                           </SelectItem>
                         ))}
                       </SelectContent>

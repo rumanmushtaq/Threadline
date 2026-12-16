@@ -4,6 +4,7 @@ import { AUDIENCES, sortSizes, type Audience, type Size } from "@/lib/sizes";
 import type { Executor } from "./db";
 import { categories, productImages, products, productSizes, publicProductLinks } from "./db/schema";
 import { getSettings } from "./settings";
+import { getSizeCatalog } from "./sizes";
 import type { SoldOutMode } from "./settings-schema";
 import { fileUrl } from "./storage";
 
@@ -50,7 +51,7 @@ export async function getPublicProduct(db: Executor, slug: string): Promise<Publ
     );
   if (!row) return null;
 
-  const [sizes, images, settings] = await Promise.all([
+  const [sizes, images, settings, sizeCatalog] = await Promise.all([
     db.select({ size: productSizes.size, onHand: productSizes.onHand, reserved: productSizes.reserved }).from(productSizes).where(eq(productSizes.productId, row.productId)),
     db
       .select({ kind: productImages.kind, key: sql<string | null>`CASE WHEN ${productImages.kind} = 'marketing' THEN ${productImages.storageKey} ELSE ${productImages.displayKey} END`, width: productImages.width, height: productImages.height, variant: productImages.variant, createdAt: productImages.createdAt })
@@ -58,6 +59,7 @@ export async function getPublicProduct(db: Executor, slug: string): Promise<Publ
       // Customers only ever see photos the team has approved. Cut-outs are for Threadline Street (the store page) only.
       .where(and(eq(productImages.productId, row.productId), eq(productImages.review, "approved"), ne(productImages.kind, "cutout"))),
     getSettings(db),
+    getSizeCatalog(db),
   ]);
 
   // Newest AI set first (marketing cards, then model photos and hand-added photos), the original last.
@@ -76,7 +78,7 @@ export async function getPublicProduct(db: Executor, slug: string): Promise<Publ
     brand: settings.brandName,
     tagline: settings.brandTagline,
     maxOrderQuantity: settings.maxOrderQuantity,
-    sizes: sortSizes(sizes).map((s) => ({ size: s.size, available: Math.max(0, s.onHand - s.reserved) })),
+    sizes: sortSizes(sizes, sizeCatalog.codes).map((s) => ({ size: s.size, available: Math.max(0, s.onHand - s.reserved) })),
     // Photos without a metadata-free copy yet (saved before copies existed) stay hidden until the backfill runs.
     images: sorted
       .filter((i) => i.key)
@@ -160,7 +162,7 @@ const image = sql<string | null>`(SELECT pi.thumb_key FROM product_images pi
 const hoverImage = sql<string | null>`(SELECT pi.thumb_key FROM product_images pi
    WHERE pi.product_id = ${products.id} AND pi.kind IN ('ai_model', 'photo', 'original') AND pi.display_key IS NOT NULL AND pi.review = 'approved'
    ORDER BY (pi.kind <> 'original') DESC, pi.created_at DESC, pi.variant LIMIT 1 OFFSET 1)`;
-const sizes = sql<string[]>`coalesce((SELECT array_agg(ps.size::text ORDER BY array_position(ARRAY['XS','S','M','L','XL'], ps.size::text)) FROM product_sizes ps WHERE ps.product_id = ${products.id} AND ps.on_hand - ps.reserved > 0), '{}')`;
+const sizes = sql<string[]>`coalesce((SELECT array_agg(ps.size ORDER BY coalesce((SELECT sz.sort_order FROM sizes sz WHERE sz.code = ps.size LIMIT 1), 9999), ps.size) FROM product_sizes ps WHERE ps.product_id = ${products.id} AND ps.on_hand - ps.reserved > 0), '{}')`;
 const cardColumns = {
   slug: publicProductLinks.slug,
   name: products.name,

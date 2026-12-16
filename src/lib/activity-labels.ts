@@ -43,6 +43,16 @@ const LABELS: Record<string, string> = {
   "storage.swept": "removed unused image files",
   "category.created": "added a category",
   "category.updated": "updated a category",
+  "category.deleted": "deleted a category",
+  "expense.category_updated": "updated an expense category",
+  "expense.category_deleted": "deleted an expense category",
+  "size.created": "added a size",
+  "size.updated": "updated a size",
+  "size.deleted": "deleted a size",
+  "capital.base_set": "updated the business base amount",
+  "capital.added": "added business capital",
+  "capital.withdrawn": "withdrew business capital",
+  "stock.purchased": "purchased and added stock",
 };
 
 export function activityLabel(action: string) {
@@ -52,5 +62,5 @@ export function activityLabel(action: string) {
 export function activitySubject(metadata: Record<string, unknown> | null | undefined) {
   if (!metadata) return null;
   const m = metadata as Record<string, string | undefined>;
-  return m.orderNumber ?? m.saleNumber ?? m.expenseNumber ?? m.sku ?? m.email ?? null;
+  return m.orderNumber ?? m.saleNumber ?? m.expenseNumber ?? m.batchNumber ?? m.sku ?? m.code ?? m.name ?? m.email ?? null;
 }

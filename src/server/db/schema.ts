@@ -24,7 +24,17 @@ import {
 
 export const roleEnum = pgEnum("role", ["admin", "staff"]);
 export const audienceEnum = pgEnum("audience", ["kids", "youth", "adult"]);
-export const sizeEnum = pgEnum("size", ["XS", "S", "M", "L", "XL"]);
+export const sizeFormatEnum = pgEnum("size_format", ["alpha", "numeric", "age", "custom"]);
+export const capitalTxnTypeEnum = pgEnum("capital_txn_type", [
+  "base_set",
+  "capital_in",
+  "capital_out",
+  "stock_purchase",
+  "sale_income",
+  "sale_reversal",
+  "expense",
+  "expense_reversal",
+]);
 export const productStatusEnum = pgEnum("product_status", ["active", "archived"]);
 // "photo": extra photos the team uploads by hand (model shots, details) while AI photos are not set up.
 // "cutout": the garment alone on a transparent background, made by AI for the store.
@@ -56,6 +66,7 @@ export const productSkuSeq = pgSequence("product_sku_seq", { startWith: 1, incre
 export const orderNumberSeq = pgSequence("order_number_seq", { startWith: 1, increment: 1 });
 export const shopSaleNumberSeq = pgSequence("shop_sale_number_seq", { startWith: 1, increment: 1 });
 export const expenseNumberSeq = pgSequence("expense_number_seq", { startWith: 1, increment: 1 });
+export const stockBatchNumberSeq = pgSequence("stock_batch_number_seq", { startWith: 1, increment: 1 });
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -118,12 +129,31 @@ export const rateLimitEvents = pgTable(
 // Catalog
 // ---------------------------------------------------------------------------
 
+export const sizes = pgTable(
+  "sizes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    code: varchar("code", { length: 30 }).notNull(),
+    label: varchar("label", { length: 60 }).notNull(),
+    format: sizeFormatEnum("format").notNull().default("alpha"),
+    audiences: jsonb("audiences").$type<("kids" | "youth" | "adult")[]>().notNull().default(["adult"]),
+    sortOrder: integer("sort_order").notNull().default(0),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("sizes_code_unique").on(sql`lower(${t.code})`), index("sizes_format_sort_idx").on(t.format, t.sortOrder)],
+);
+
 export const categories = pgTable("categories", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: varchar("name", { length: 60 }).notNull().unique(),
   slug: varchar("slug", { length: 60 }).notNull().unique(),
+  description: varchar("description", { length: 200 }),
+  sortOrder: integer("sort_order").notNull().default(0),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: createdAt(),
+  updatedAt: updatedAt(),
 });
 
 export const products = pgTable(
@@ -165,7 +195,7 @@ export const productSizes = pgTable(
     productId: uuid("product_id")
       .notNull()
       .references(() => products.id, { onDelete: "restrict" }),
-    size: sizeEnum("size").notNull(),
+    size: varchar("size", { length: 30 }).notNull(),
     onHand: integer("on_hand").notNull().default(0),
     reserved: integer("reserved").notNull().default(0),
     sold: integer("sold").notNull().default(0),
@@ -348,7 +378,7 @@ export const orderItems = pgTable(
       .references(() => productSizes.id),
     productName: varchar("product_name", { length: 120 }).notNull(),
     sku: varchar("sku", { length: 20 }).notNull(),
-    size: sizeEnum("size").notNull(),
+    size: varchar("size", { length: 30 }).notNull(),
     unitPriceMinor: integer("unit_price_minor").notNull(),
     unitCostMinor: integer("unit_cost_minor").notNull(),
     quantity: integer("quantity").notNull(),
@@ -428,7 +458,7 @@ export const shopSales = pgTable(
     productSizeId: uuid("product_size_id")
       .notNull()
       .references(() => productSizes.id),
-    size: sizeEnum("size").notNull(),
+    size: varchar("size", { length: 30 }).notNull(),
     quantity: integer("quantity").notNull(),
     unitPriceMinor: integer("unit_price_minor").notNull(),
     unitCostMinor: integer("unit_cost_minor").notNull(),
@@ -552,9 +582,68 @@ export const settings = pgTable(
     photoLogoCorner: varchar("photo_logo_corner", { length: 12 }).notNull().default("bottom-right"),
     // Customer shop: sold-out products shown after the in-stock ones ("last"), mixed in ("mixed") or hidden ("hide").
     shopSoldOut: varchar("shop_sold_out", { length: 8 }).notNull().default("last"),
+    // Business base capital and live running balance in integer minor units (paisa).
+    baseCapitalMinor: bigint("base_capital_minor", { mode: "number" }).notNull().default(0),
+    currentCapitalMinor: bigint("current_capital_minor", { mode: "number" }).notNull().default(0),
     updatedAt: updatedAt(),
   },
   (t) => [check("settings_singleton", sql`${t.id} = 1`)],
+);
+
+// ---------------------------------------------------------------------------
+// Stock purchase batches & Business capital ledger
+// ---------------------------------------------------------------------------
+
+/** Every stock purchase (initial creation or restock into a product/category). */
+export const stockBatches = pgTable(
+  "stock_batches",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    batchNumber: varchar("batch_number", { length: 20 })
+      .notNull()
+      .unique()
+      .default(sql`next_code('STK-', 'stock_batch_number_seq')`),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "restrict" }),
+    categoryId: uuid("category_id").references(() => categories.id, { onDelete: "set null" }),
+    quantity: integer("quantity").notNull(),
+    unitCostMinor: integer("unit_cost_minor").notNull(),
+    unitTargetPriceMinor: integer("unit_target_price_minor").notNull(),
+    totalCostMinor: bigint("total_cost_minor", { mode: "number" }).notNull(),
+    supplier: varchar("supplier", { length: 80 }),
+    note: varchar("note", { length: 300 }),
+    sizeBreakdown: jsonb("size_breakdown").$type<{ size: string; quantity: number }[]>().notNull().default([]),
+    recordedBy: uuid("recorded_by").references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("stock_batches_product_idx").on(t.productId, t.createdAt),
+    index("stock_batches_category_idx").on(t.categoryId, t.createdAt),
+    check("stock_batches_quantity_positive", sql`${t.quantity} > 0`),
+    check("stock_batches_costs_valid", sql`${t.unitCostMinor} >= 0 AND ${t.unitTargetPriceMinor} > 0 AND ${t.totalCostMinor} >= 0`),
+  ],
+);
+
+/** Append-only business capital / cash balance ledger: every purchase, sale, expense, and base capital change. */
+export const capitalTransactions = pgTable(
+  "capital_transactions",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    type: capitalTxnTypeEnum("type").notNull(),
+    amountDeltaMinor: bigint("amount_delta_minor", { mode: "number" }).notNull(),
+    balanceAfterMinor: bigint("balance_after_minor", { mode: "number" }).notNull(),
+    referenceType: varchar("reference_type", { length: 40 }),
+    referenceId: varchar("reference_id", { length: 60 }),
+    description: varchar("description", { length: 300 }).notNull(),
+    note: varchar("note", { length: 300 }),
+    userId: uuid("user_id").references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("capital_txn_created_idx").on(t.createdAt),
+    index("capital_txn_type_idx").on(t.type, t.createdAt),
+  ],
 );
 
 // ---------------------------------------------------------------------------
@@ -571,6 +660,7 @@ export const productsRelations = relations(products, ({ one, many }) => ({
   sizes: many(productSizes),
   images: many(productImages),
   jobs: many(aiGenerationJobs),
+  stockBatches: many(stockBatches),
   link: one(publicProductLinks),
 }));
 
@@ -604,4 +694,10 @@ export const orderItemsRelations = relations(orderItems, ({ one }) => ({
 
 export const customersRelations = relations(customers, ({ many }) => ({
   orders: many(orders),
+}));
+
+export const stockBatchesRelations = relations(stockBatches, ({ one }) => ({
+  product: one(products, { fields: [stockBatches.productId], references: [products.id] }),
+  category: one(categories, { fields: [stockBatches.categoryId], references: [categories.id] }),
+  recorder: one(users, { fields: [stockBatches.recordedBy], references: [users.id] }),
 }));

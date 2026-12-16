@@ -13,7 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { formatMoney } from "@/lib/format";
-import { AUDIENCE_LABEL, SIZE_LABEL, type Size } from "@/lib/sizes";
+import { AUDIENCE_LABEL, sizeLabel, type Size } from "@/lib/sizes";
 import { cn } from "@/lib/utils";
 import { orderInputSchema } from "@/lib/validation/order";
 import type { PublicProduct, ShopItem } from "@/server/public-products";
@@ -90,7 +90,7 @@ export function ProductView({ product, customer, related }: { product: PublicPro
             <div className="space-y-3">
               <div className="flex items-baseline justify-between gap-3">
                 <p className="text-sm font-medium">
-                  Size{selected && <span className="text-muted-foreground"> · {SIZE_LABEL[selected.size]}</span>}
+                  Size{selected && <span className="text-muted-foreground"> · {sizeLabel(selected.size)}</span>}
                 </p>
                 {selected && selected.available > 0 && selected.available <= 5 && (
                   <p className="text-xs font-medium text-warning-foreground dark:text-warning">Only {selected.available} left in this size</p>
@@ -107,7 +107,7 @@ export function ProductView({ product, customer, related }: { product: PublicPro
                       role="radio"
                       aria-checked={on}
                       disabled={out}
-                      title={out ? "Sold out" : SIZE_LABEL[s.size]}
+                      title={out ? "Sold out" : sizeLabel(s.size)}
                       onClick={() => {
                         setSize(s.size);
                         setQty(1);
@@ -120,7 +120,7 @@ export function ProductView({ product, customer, related }: { product: PublicPro
                     >
                       <span className={cn(out && "line-through")}>{s.size}</span>
                       <span className={cn("text-[10px] font-medium", on ? "text-background/70" : "text-muted-foreground")}>
-                        {out ? "Sold out" : s.available <= 5 ? `${s.available} left` : SIZE_LABEL[s.size]}
+                        {out ? "Sold out" : s.available <= 5 ? `${s.available} left` : sizeLabel(s.size)}
                       </span>
                     </button>
                   );
@@ -561,7 +561,7 @@ function OrderForm({
         <div className="min-w-0 flex-1 space-y-1">
           <p className="font-medium leading-snug">{product.name}</p>
           <p className="text-xs text-muted-foreground">
-            Size {size ? `${SIZE_LABEL[size]} (${size})` : "not chosen"} · {quantity} {quantity === 1 ? "piece" : "pieces"}
+            Size {size ? `${sizeLabel(size)} (${size})` : "not chosen"} · {quantity} {quantity === 1 ? "piece" : "pieces"}
           </p>
           <p className="text-xs text-muted-foreground">{formatMoney(product.price, product.currency)} each</p>
           <p className="pt-1 font-semibold tabular">{formatMoney(product.price * quantity, product.currency)}</p>

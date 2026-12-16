@@ -2,7 +2,7 @@ import { AlertTriangle, EyeOff, Loader2, Shirt, XCircle } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { formatMoney } from "@/lib/format";
-import { AUDIENCE_LABEL, SIZES_BY_AUDIENCE } from "@/lib/sizes";
+import { AUDIENCE_LABEL, SIZES_BY_AUDIENCE, type Audience } from "@/lib/sizes";
 import { cn } from "@/lib/utils";
 import type { Row } from "./products-table";
 
@@ -11,6 +11,7 @@ export function ProductGrid(props: {
   rows: Row[];
   threshold: number;
   currency: string;
+  sizesByAudience?: Record<Audience, readonly string[]>;
   actions: (r: Row) => ReactNode;
   sold: (r: Row) => ReactNode;
 }) {
@@ -23,7 +24,7 @@ export function ProductGrid(props: {
   );
 }
 
-function ProductCard({ row: r, index, threshold, currency, actions, sold }: { row: Row; index: number } & Omit<Parameters<typeof ProductGrid>[0], "rows">) {
+function ProductCard({ row: r, index, threshold, currency, sizesByAudience = SIZES_BY_AUDIENCE, actions, sold }: { row: Row; index: number } & Omit<Parameters<typeof ProductGrid>[0], "rows">) {
   const out = r.available <= 0;
   const profit = r.sellingPriceMinor - r.purchasePriceMinor;
   const margin = r.sellingPriceMinor > 0 ? Math.round((profit / r.sellingPriceMinor) * 100) : 0;
@@ -107,7 +108,7 @@ function ProductCard({ row: r, index, threshold, currency, actions, sold }: { ro
           </p>
         </div>
 
-        <SizeRow carried={SIZES_BY_AUDIENCE[r.audience]} available={r.sizes} />
+        <SizeRow carried={Array.from(new Set([...(sizesByAudience[r.audience] ?? []), ...r.sizes]))} available={r.sizes} />
 
         {soldNode && <div className="mt-auto pt-1">{soldNode}</div>}
       </div>

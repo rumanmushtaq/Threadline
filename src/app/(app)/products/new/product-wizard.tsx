@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Check, Copy, ExternalLink, Loader2, Sparkles, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { ImageDropzone } from "@/components/products/image-dropzone";
@@ -16,9 +16,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { formatPercent } from "@/lib/format";
 import { applyServerErrors } from "@/lib/form-errors";
-import { AUDIENCE_HINT, AUDIENCE_LABEL, AUDIENCES, SIZE_LABEL, SIZES_BY_AUDIENCE, type Audience } from "@/lib/sizes";
+import { AUDIENCE_HINT, AUDIENCE_LABEL, AUDIENCES, SIZES_BY_AUDIENCE, sizeLabel, type Audience } from "@/lib/sizes";
 import { cn } from "@/lib/utils";
-import { DESCRIPTION_MAX, priceSummary, productInputSchema, type ProductInput } from "@/lib/validation/product";
+import { buildProductInputSchema, DESCRIPTION_MAX, priceSummary, type ProductInput } from "@/lib/validation/product";
 import { createProductAction, prepareUploadAction } from "../actions";
 
 type Created = { id: string; sku: string; publicUrl: string; jobId: string | null };
@@ -26,18 +26,34 @@ type Created = { id: string; sku: string; publicUrl: string; jobId: string | nul
 const money = (n: number, symbol: string) =>
   `${symbol} ${(Number.isFinite(n) ? n : 0).toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
 
-export function ProductWizard({ categories, currency, aiEnabled }: { categories: { id: string; name: string }[]; currency: string; aiEnabled: boolean }) {
+export function ProductWizard({
+  categories,
+  currency,
+  aiEnabled,
+  sizesByAudience = SIZES_BY_AUDIENCE,
+  sizeLabels,
+  initialCategoryId = null,
+}: {
+  categories: { id: string; name: string }[];
+  currency: string;
+  aiEnabled: boolean;
+  sizesByAudience?: Record<Audience, readonly string[]>;
+  sizeLabels?: Record<string, string>;
+  initialCategoryId?: string | null;
+}) {
   const router = useRouter();
   const [image, setImage] = useState<File | null>(null);
   const [imageError, setImageError] = useState<string>();
   const [created, setCreated] = useState<Created | null>(null);
 
+  const schema = useMemo(() => buildProductInputSchema(sizesByAudience), [sizesByAudience]);
+
   const form = useForm<ProductInput>({
-    resolver: zodResolver(productInputSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       name: "",
       description: "",
-      categoryId: null,
+      categoryId: initialCategoryId,
       audience: undefined,
       quantity: undefined,
       sizes: [],
@@ -64,14 +80,14 @@ export function ProductWizard({ categories, currency, aiEnabled }: { categories:
     setValue("audience", a, { shouldValidate: true });
     setValue(
       "sizes",
-      SIZES_BY_AUDIENCE[a].map((size) => ({ size, quantity: previous.get(size) ?? 0 })),
+      (sizesByAudience[a] ?? []).map((size) => ({ size, quantity: previous.get(size) ?? 0 })),
       { shouldValidate: form.formState.isSubmitted },
     );
   };
 
   const splitEvenly = () => {
     if (!audience || target <= 0) return;
-    const list = SIZES_BY_AUDIENCE[audience];
+    const list = sizesByAudience[audience] ?? [];
     const base = Math.floor(target / list.length);
     let extra = target - base * list.length;
     setValue(
@@ -242,7 +258,7 @@ export function ProductWizard({ categories, currency, aiEnabled }: { categories:
                       <span className="grid h-8 min-w-10 place-items-center rounded-md bg-primary px-2 text-xs font-semibold text-primary-foreground">
                         {row.size}
                       </span>
-                      <span className="text-sm text-muted-foreground">{SIZE_LABEL[row.size]}</span>
+                      <span className="text-sm text-muted-foreground">{sizeLabel(row.size, sizeLabels)}</span>
                     </Label>
                     <Input
                       id={`size-${row.size}`}

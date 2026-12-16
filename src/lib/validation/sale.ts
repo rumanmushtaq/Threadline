@@ -1,10 +1,9 @@
 import { z } from "zod";
-import { SIZES } from "@/lib/sizes";
 
 // Shared by the "Record shop sale" form (client) and the server.
 export const recordSaleSchema = z.object({
   productId: z.uuid({ error: "Choose a product" }),
-  size: z.enum(SIZES, { error: "Choose a size" }),
+  size: z.string().trim().min(1, "Choose a size").max(30),
   quantity: z.number({ error: "Enter a quantity" }).int("Use a whole number").min(1, "At least 1").max(1000, "That is too many"),
   unitPrice: z
     .number({ error: "Enter the sell price" })

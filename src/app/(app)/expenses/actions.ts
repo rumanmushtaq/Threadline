@@ -9,6 +9,7 @@ import { addExpense, addExpenseCategory, cancelExpense } from "@/server/expenses
 
 function refresh() {
   revalidatePath("/expenses");
+  revalidatePath("/capital");
   revalidatePath("/dashboard");
   revalidatePath("/sales");
 }

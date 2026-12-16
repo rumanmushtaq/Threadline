@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatMoney } from "@/lib/format";
-import { AUDIENCE_LABEL, type Audience } from "@/lib/sizes";
+import { AUDIENCE_LABEL, SIZES_BY_AUDIENCE, type Audience } from "@/lib/sizes";
 import { type SaleOption, SoldButton } from "../sales/record-sale";
 import { regenerateImagesAction } from "./actions";
 import { ProductGrid } from "./product-cards";
@@ -52,10 +52,11 @@ export function ProductsTable(props: {
   appUrl: string;
   /** "grid" shows photo cards; "list" the compact table. */
   view: "grid" | "list";
+  sizesByAudience?: Record<Audience, readonly string[]>;
   /** Set when the user may record sales: adds a "Sold" button to each row. */
   sale: { options: SaleOption[]; today: string } | null;
 }) {
-  const { rows, threshold, currency, sale } = props;
+  const { rows, threshold, currency, sale, sizesByAudience = SIZES_BY_AUDIENCE } = props;
   const sold = (r: Row) => sale && <SoldButton option={sale.options.find((o) => o.id === r.id)} currency={currency} today={sale.today} />;
   if (props.view === "grid") {
     return (
@@ -64,6 +65,7 @@ export function ProductsTable(props: {
           rows={rows}
           threshold={threshold}
           currency={currency}
+          sizesByAudience={sizesByAudience}
           actions={(r) => <RowActions row={r} appUrl={props.appUrl} />}
           sold={(r) => sale && <SoldButton option={sale.options.find((o) => o.id === r.id)} currency={currency} today={sale.today} className="w-full" />}
         />

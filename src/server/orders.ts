@@ -2,6 +2,7 @@ import { and, count, desc, eq, gt, ilike, inArray, lt, or, sql, type SQL } from 
 import { z } from "zod";
 import { bagOrderSchema, orderInputSchema } from "@/lib/validation/order";
 import { logActivity } from "./activity";
+import { applyCapitalChange } from "./capital";
 import type { Database, Executor, Transaction } from "./db";
 import {
   customerAccounts,
@@ -281,6 +282,16 @@ export async function transitionOrder(db: Database, actorId: string | null, inpu
     if (input.to === "delivered") {
       patch.deliveredAt = now;
       await releaseOrConsume(tx, order.id, "consume", actorId);
+      if (order.totalMinor > 0) {
+        await applyCapitalChange(tx, {
+          type: "sale_income",
+          amountDeltaMinor: order.totalMinor,
+          referenceType: "order",
+          referenceId: order.id,
+          description: `Website order ${order.orderNumber} delivered (${order.customerName})`,
+          userId: actorId,
+        });
+      }
     }
     if (input.to === "cancelled") {
       patch.cancelledAt = now;

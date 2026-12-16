@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { formatMoney } from "@/lib/format";
-import { SIZE_LABEL, type Size } from "@/lib/sizes";
+import { sizeLabel, type Size } from "@/lib/sizes";
 import { cn } from "@/lib/utils";
 import { bagOrderSchema } from "@/lib/validation/order";
 
@@ -223,7 +223,7 @@ function BagSheet({ open, onOpenChange, customer }: { open: boolean; onOpenChang
                           {i.name}
                         </Link>
                         <p className="text-xs text-muted-foreground">
-                          Size {SIZE_LABEL[i.size]} ({i.size}) · {formatMoney(i.price, i.currency)} each
+                          Size {sizeLabel(i.size)} ({i.size}) · {formatMoney(i.price, i.currency)} each
                         </p>
                         <div className="flex items-center justify-between pt-1">
                           <div className="inline-flex items-center rounded-lg border">

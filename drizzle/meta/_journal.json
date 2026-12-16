@@ -120,6 +120,13 @@
       "when": 1796071130575,
       "tag": "0016_store_cutouts",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796100000000,
+      "tag": "0017_sizes_categories_capital_stocks",
+      "breakpoints": true
     }
   ]
 }
