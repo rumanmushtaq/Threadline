@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 /**
  * Keys for the local Supabase Auth servers in docker-compose.yml. They are signed with
  * the well-known local development secret, so they are worthless anywhere else.
- * `pnpm supabase:local-env` prints the lines for .env.
+ * `npm run supabase:local-env` prints the lines for .env.
  */
 export const LOCAL_JWT_SECRET = "super-secret-jwt-token-with-at-least-32-characters-long";
 export const LOCAL_SUPABASE_URL = "http://127.0.0.1:54321";

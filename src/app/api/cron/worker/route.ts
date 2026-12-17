@@ -5,7 +5,7 @@ import { runMaintenance } from "@/server/maintenance";
 import "@/server/orders";
 
 // Image generation can take a few minutes per product. Vercel Pro allows 300 s;
-// on smaller plans run `pnpm worker` or an external cron instead (see README).
+// on smaller plans run `npm run worker` or an external cron instead (see README).
 export const maxDuration = 300;
 
 function authorized(req: Request) {

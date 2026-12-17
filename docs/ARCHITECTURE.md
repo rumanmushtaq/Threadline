@@ -134,7 +134,7 @@ sequenceDiagram
   S->>S: requirePermission("product.create")
 ```
 
-- **Four accounts:** admin is created by `pnpm db:seed` (from `ADMIN_EMAIL` / `ADMIN_PASSWORD`). The admin creates users into free slots 2–4: first the Supabase user (admin API, email confirmed), then the `users` row; if the row fails (slot taken, race) the Supabase user is deleted again. The DB `slot` constraint is the hard limit; the app checks first to show a clear message. A Supabase user without a `users` row has no access, so turning public sign-ups on by mistake grants nothing. Accounts are deactivated, never deleted (they own history).
+- **Four accounts:** admin is created by `npm run db:seed` (from `ADMIN_EMAIL` / `ADMIN_PASSWORD`). The admin creates users into free slots 2–4: first the Supabase user (admin API, email confirmed), then the `users` row; if the row fails (slot taken, race) the Supabase user is deleted again. The DB `slot` constraint is the hard limit; the app checks first to show a clear message. A Supabase user without a `users` row has no access, so turning public sign-ups on by mistake grants nothing. Accounts are deactivated, never deleted (they own history).
 - **Roles:** `admin`, `staff`. The permission matrix lives only on the server (`src/server/auth/permissions.ts`). The client receives the computed permission list for showing/hiding UI. Every action and route handler calls `requirePermission(...)` again.
 
 | Permission | Admin | Staff |
@@ -260,7 +260,7 @@ Three triggers drive `runWorker()`, all safe to run at the same time thanks to `
 |---|---|---|
 | `after()` kick | product create / regenerate actions | Start work right after the response. |
 | Cron sweep | `GET /api/cron/worker` with `CRON_SECRET` (Vercel Cron daily on Hobby, every minute on Pro or an external scheduler) | Retries, crashed jobs, pending-order expiry. |
-| Long-running worker | `pnpm worker` | For VPS / Docker deployments. |
+| Long-running worker | `npm run worker` | For VPS / Docker deployments. |
 
 Monitoring: the **AI Product Images** page lists jobs by status with attempts, errors, durations and a Retry/Regenerate button.
 

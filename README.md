@@ -18,11 +18,11 @@ Next.js 16 · TypeScript · Tailwind CSS 4 · shadcn/ui · React Hook Form + Zod
 ```bash
 docker compose up -d          # Postgres + Supabase Auth + mail catcher (see below)
 cp .env.example .env          # then set ADMIN_EMAIL / ADMIN_PASSWORD
-pnpm supabase:local-env >> .env   # local Supabase Auth URL and keys
-pnpm install
-pnpm db:migrate
-pnpm db:seed                  # creates the admin account (in Supabase Auth and here)
-pnpm dev
+npm run supabase:local-env >> .env   # local Supabase Auth URL and keys
+npm install
+npm run db:migrate
+npm run db:seed                  # creates the admin account (in Supabase Auth and here)
+npm run dev
 ```
 
 `docker compose` starts:
@@ -45,7 +45,7 @@ In development, images are stored in `./storage` (`STORAGE_DRIVER=local`).
 3. Database → SSL Configuration → download the CA certificate and set `DATABASE_CA_CERT`. It can be the file path or the PEM text itself (useful on Vercel). TLS is then fully verified against Supabase's CA.
    - Without it, Node rejects Supabase's certificate, because it chains to Supabase's own root CA.
    - Don't put `sslmode` in the URLs when using the CA; the app removes it anyway, so it can't override the CA.
-4. Run `pnpm db:migrate` and `pnpm db:seed` once. Migrations also turn on Row Level Security for every table and revoke the `anon`/`authenticated` roles. Supabase's public Data API can therefore read nothing, while the app, which connects as the table owner, is unaffected.
+4. Run `npm run db:migrate` and `npm run db:seed` once. Migrations also turn on Row Level Security for every table and revoke the `anon`/`authenticated` roles. Supabase's public Data API can therefore read nothing, while the app, which connects as the table owner, is unaffected.
 
 #### Supabase Auth (sign-in)
 
@@ -62,9 +62,9 @@ Supabase Auth handles two kinds of people, kept apart by the app:
    - "Reset password": `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery` (the app sends team members and shoppers to their own reset page).
    Supabase's default links also work, but only in the browser that asked for them.
 6. Authentication → Emails → SMTP: set up your own SMTP (e.g. Resend, Brevo). Supabase's built-in sender only delivers to your project team's addresses and a few emails per hour, so shoppers would not get their confirmation emails.
-7. `pnpm db:seed` creates the admin in Supabase Auth and in slot 1. Running it again resets the admin's password.
+7. `npm run db:seed` creates the admin in Supabase Auth and in slot 1. Running it again resets the admin's password.
 
-Accounts made before Supabase Auth was added are upgraded with the same id: the admin's by `pnpm db:seed`, staff when the admin resets their password.
+Accounts made before Supabase Auth was added are upgraded with the same id: the admin's by `npm run db:seed`, staff when the admin resets their password.
 
 ### 2. Cloudinary (images)
 
@@ -94,7 +94,7 @@ Jobs start right after a product is saved. A sweep handles retries, crashed jobs
 - **Vercel:** `vercel.json` has a Vercel Schedule that calls `/api/cron/worker` every 15 minutes, the most often the Hobby plan allows. Set `CRON_SECRET` (32+ characters). New AI jobs still start at once (the request kicks the worker); the cron handles retries, crashed jobs and pending-order expiry. For faster retries, call the URL every minute from an external scheduler (e.g. cron-job.org) with `Authorization: Bearer <CRON_SECRET>`, or on Vercel Pro change the schedule to `* * * * *`.
 - **Region:** `vercel.json` runs functions in `hnd1` (Tokyo), next to the Supabase database in `ap-northeast-1`. Each page makes several database round trips, so a far-away function region makes every page slow. If your database is elsewhere, change `regions` to the closest Vercel region.
 - **Time zone:** the dashboard date filter uses `BUSINESS_TIMEZONE` (default `Asia/Karachi`) for where days start and end.
-- **VPS / Docker:** run `pnpm worker` next to `pnpm start`.
+- **VPS / Docker:** run `npm run worker` next to `npm start`.
 
 Both can run at the same time safely, because jobs are claimed with `FOR UPDATE SKIP LOCKED`.
 
@@ -114,16 +114,16 @@ Each sweep also:
 
 | Command | What it does |
 |---|---|
-| `pnpm dev` / `pnpm build` / `pnpm start` | Next.js |
-| `pnpm db:generate` | New migration from schema changes |
-| `pnpm db:migrate` | Apply migrations (`MIGRATION_DATABASE_URL` if set) |
-| `pnpm db:migrate:test` | Apply migrations to the test database |
-| `pnpm db:seed` | Create or reset the admin account |
-| `pnpm supabase:local-env` | Print the local Supabase Auth settings for `.env` |
-| `pnpm worker` | Long-running job worker |
-| `pnpm test` | Unit and integration tests against the test database and the local Supabase Auth test server (`docker compose up -d` first) |
-| `pnpm test:e2e` | Playwright end-to-end tests (production build on port 3300, test database). Set `PW_CHROMIUM_PATH` to use an already-downloaded Chromium. |
-| `pnpm typecheck` / `pnpm lint` | Static checks |
+| `npm run dev` / `npm run build` / `npm start` | Next.js |
+| `npm run db:generate` | New migration from schema changes |
+| `npm run db:migrate` | Apply migrations (`MIGRATION_DATABASE_URL` if set) |
+| `npm run db:migrate:test` | Apply migrations to the test database |
+| `npm run db:seed` | Create or reset the admin account |
+| `npm run supabase:local-env` | Print the local Supabase Auth settings for `.env` |
+| `npm run worker` | Long-running job worker |
+| `npm test` | Unit and integration tests against the test database and the local Supabase Auth test server (`docker compose up -d` first) |
+| `npm run test:e2e` | Playwright end-to-end tests (production build on port 3300, test database). Set `PW_CHROMIUM_PATH` to use an already-downloaded Chromium. |
+| `npm run typecheck` / `npm run lint` | Static checks |
 
 ## What the tests cover
 

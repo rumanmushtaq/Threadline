@@ -32,7 +32,7 @@ export default defineConfig({
   webServer: {
     // Production build: fast pages and real behaviour (dev mode compiles each page on first visit).
     // E2E_SKIP_BUILD=1 reuses an existing .next-e2e build (e.g. built earlier to spread memory use).
-    command: process.env.E2E_SKIP_BUILD ? `pnpm next start -p ${PORT}` : `pnpm next build && pnpm next start -p ${PORT}`,
+    command: process.env.E2E_SKIP_BUILD ? `npx next start -p ${PORT}` : `npx next build && npx next start -p ${PORT}`,
     url: `http://localhost:${PORT}/login`,
     timeout: 420_000,
     reuseExistingServer: false,

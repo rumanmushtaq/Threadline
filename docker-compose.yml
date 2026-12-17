@@ -50,7 +50,7 @@ services:
       - ./scripts/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
     restart: unless-stopped
 
-  # Supabase Auth for `pnpm dev` (database "threadline").
+  # Supabase Auth for `npm run dev` (database "threadline").
   auth:
     <<: *auth
     container_name: threadline-auth
