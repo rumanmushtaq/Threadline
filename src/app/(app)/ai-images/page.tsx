@@ -2,24 +2,23 @@ import { Sparkles } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { EmptyState, PageHeader } from "@/components/app/page-header";
+import { Pagination } from "@/components/app/pagination";
 import { AiStatusBadge } from "@/components/products/badges";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDateTime, timeAgo } from "@/lib/format";
 import { defaultProviderName, PROVIDER_LABEL, PROVIDER_NAMES, providerConfigured, type ProviderName } from "@/server/ai/provider";
 import { productsMissingCutout } from "@/server/ai/jobs";
-import { listJobs, type JobStatus } from "@/server/ai/queries";
+import { JOB_STATUSES, jobFiltersSchema, listJobs } from "@/server/ai/queries";
 import { requirePageUser } from "@/server/auth/current";
 import { can } from "@/server/auth/permissions";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/server/db";
 import { products as productsTable } from "@/server/db/schema";
 import { getSettings } from "@/server/settings";
-import { AutoRefresh, JobRetryButton, StatusTabs, StoreCutoutsButton } from "./job-controls";
+import { AutoRefresh, JobFilters, JobRetryButton, StoreCutoutsButton } from "./job-controls";
 import { ManualPhotos } from "./manual-photos";
 
 export const metadata: Metadata = { title: "AI product images" };
-
-const STATUSES: JobStatus[] = ["pending", "processing", "completed", "failed"];
 
 function duration(start: Date | null, end: Date | null) {
   if (!start || !end) return "—";
@@ -27,12 +26,12 @@ function duration(start: Date | null, end: Date | null) {
   return s < 90 ? `${s}s` : `${Math.round(s / 60)} min`;
 }
 
-export default async function AiImagesPage({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
+export default async function AiImagesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await requirePageUser("ai.view");
-  const raw = (await searchParams).status;
-  const status = STATUSES.includes(raw as JobStatus) ? (raw as JobStatus) : undefined;
-  const [{ counts, rows }, products, settings, missingCutouts] = await Promise.all([
-    listJobs(db, status),
+  const filters = jobFiltersSchema.parse(await searchParams);
+  const filtered = Boolean(filters.status || filters.q || filters.provider);
+  const [{ counts, rows, total, page, limit, pageCount }, products, settings, missingCutouts] = await Promise.all([
+    listJobs(db, filters),
     db.select({ id: productsTable.id, sku: productsTable.sku, name: productsTable.name }).from(productsTable).where(eq(productsTable.status, "active")).orderBy(asc(productsTable.name)),
     getSettings(db),
     productsMissingCutout(db),
@@ -70,21 +69,35 @@ export default async function AiImagesPage({ searchParams }: { searchParams: Pro
           <StoreCutoutsButton missing={missingCutouts.length} />
         </div>
       )}
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {STATUSES.map((s) => (
-          <div key={s} className="rounded-xl border bg-card p-4">
+      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {JOB_STATUSES.map((s) => (
+          <Link
+            key={s}
+            href={filters.status === s ? "/ai-images" : `/ai-images?status=${s}`}
+            scroll={false}
+            className={`flex items-center justify-between gap-2 rounded-xl border bg-card px-3 py-2.5 transition hover:border-foreground/25 ${filters.status === s ? "ring-1 ring-foreground/30" : ""}`}
+          >
             <AiStatusBadge status={s} />
-            <p className="mt-2 text-2xl font-semibold tabular">{counts[s] ?? 0}</p>
-          </div>
+            <span className="text-lg font-semibold tabular">{counts[s] ?? 0}</span>
+          </Link>
         ))}
       </div>
-      <StatusTabs />
+      <JobFilters
+        counts={counts}
+        providers={PROVIDER_NAMES.map((p) => ({ value: p, label: PROVIDER_LABEL[p] }))}
+      />
       {rows.length === 0 ? (
-        <EmptyState icon={Sparkles} title="No generation jobs here" description="Every new product queues a job automatically." />
+        <EmptyState
+          icon={Sparkles}
+          title={filtered ? "No jobs match these filters" : "No generation jobs here"}
+          description={filtered ? "Try another search or clear the filters." : "Every new product queues a job automatically."}
+        />
       ) : (
-        <div className="overflow-x-auto rounded-xl border bg-card">
-          <Table>
-            <TableHeader>
+        <div className="space-y-3">
+        {/* The table scrolls sideways inside this box when it is wider than the screen. */}
+        <div className="overflow-hidden rounded-xl border bg-card">
+          <Table className="min-w-[1000px]">
+            <TableHeader className="bg-muted/40">
               <TableRow className="hover:bg-transparent">
                 <TableHead className="pl-4">Product</TableHead>
                 <TableHead>Status</TableHead>
@@ -106,8 +119,10 @@ export default async function AiImagesPage({ searchParams }: { searchParams: Pro
                       ) : (
                         <div className="h-12 w-10 rounded bg-muted" />
                       )}
-                      <div>
-                        <p className="font-medium hover:underline">{j.productName}</p>
+                      <div className="max-w-56 min-w-0">
+                        <p className="truncate font-medium hover:underline" title={j.productName}>
+                          {j.productName}
+                        </p>
                         <p className="font-mono text-xs text-muted-foreground">{j.sku}</p>
                       </div>
                     </Link>
@@ -127,14 +142,14 @@ export default async function AiImagesPage({ searchParams }: { searchParams: Pro
                     {formatDateTime(j.createdAt)}
                     {j.requestedBy && <span className="block text-xs">by {j.requestedBy}</span>}
                   </TableCell>
-                  <TableCell className="max-w-72">
+                  <TableCell className="w-80 max-w-80">
                     {j.thumbUrl ? (
                       <Link href={`/products/${j.productId}`}>
                         {/* eslint-disable-next-line @next/next/no-img-element -- storage URL */}
                         <img src={j.thumbUrl} alt="Marketing card" className="h-16 w-13 rounded border object-cover" />
                       </Link>
                     ) : j.lastError ? (
-                      <p className="line-clamp-2 text-xs text-destructive" title={j.lastError}>
+                      <p className="line-clamp-3 text-xs whitespace-normal text-destructive" title={j.lastError}>
                         {j.lastError}
                       </p>
                     ) : (
@@ -157,6 +172,8 @@ export default async function AiImagesPage({ searchParams }: { searchParams: Pro
               ))}
             </TableBody>
           </Table>
+        </div>
+        <Pagination page={page} pageCount={pageCount} total={total} limit={limit} noun="jobs" />
         </div>
       )}
     </>

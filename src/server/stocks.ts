@@ -1,7 +1,9 @@
-import { desc, eq, sql } from "drizzle-orm";
+import { and, count, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { toMinor } from "@/lib/format";
 import { AUDIENCES, sortSizes, type Audience } from "@/lib/sizes";
+import { DEFAULT_PAGE_SIZE, pagingSchema } from "@/lib/pagination";
+import { STOCK_SORTS, type StockSort } from "@/lib/stock-list";
 import { restockSchema } from "@/lib/validation/stock";
 import { parseOrThrow } from "./action";
 import { logActivity } from "./activity";
@@ -16,23 +18,34 @@ import { fileUrl } from "./storage";
 type Num = string | number | null;
 const n = (v: Num) => Number(v ?? 0);
 
+const STOCK_ORDER: Record<StockSort, SQL> = {
+  newest: sql`p.created_at DESC`,
+  oldest: sql`p.created_at ASC`,
+  name: sql`p.name ASC`,
+  stock_low: sql`coalesce(agg.available, 0) ASC, p.name ASC`,
+  stock_high: sql`coalesce(agg.available, 0) DESC, p.name ASC`,
+  value_high: sql`p.purchase_price_minor::bigint * coalesce(agg.on_hand, 0) DESC, p.name ASC`,
+  profit_high: sql`(p.selling_price_minor::bigint - p.purchase_price_minor) * coalesce(agg.on_hand, 0) DESC, p.name ASC`,
+};
+
 export const stockFiltersSchema = z.object({
   q: z.string().trim().max(100).optional().catch(undefined),
   category: z.string().trim().max(40).optional().catch(undefined),
   audience: z.enum(AUDIENCES).optional().catch(undefined),
   stock: z.enum(["in", "low", "out"]).optional().catch(undefined),
-  page: z.coerce.number().int().min(1).optional().catch(1),
+  sort: z.enum(STOCK_SORTS).optional().catch(undefined),
+  ...pagingSchema,
 });
 
 export type StockFilters = z.infer<typeof stockFiltersSchema>;
 
-const STOCKS_PAGE = 25;
+const likeTerm = (q: string) => `%${q.replace(/[%_\\]/g, "\\$&")}%`;
 
 export async function listStocks(db: Executor, f: StockFilters, lowStockThreshold: number) {
   const conds = [sql`p.status = 'active'`];
   if (f.q) {
-    const term = `%${f.q.replace(/[%_\\]/g, "\\$&")}%`;
-    conds.push(sql`(p.name ILIKE ${term} OR p.sku ILIKE ${term})`);
+    const term = likeTerm(f.q);
+    conds.push(sql`(p.name ILIKE ${term} OR p.sku ILIKE ${term} OR c.name ILIKE ${term})`);
   }
   if (f.category === "uncategorized") {
     conds.push(sql`p.category_id IS NULL`);
@@ -46,6 +59,8 @@ export async function listStocks(db: Executor, f: StockFilters, lowStockThreshol
 
   const where = sql.join(conds, sql` AND `);
   const page = f.page ?? 1;
+  const limit = f.limit ?? DEFAULT_PAGE_SIZE;
+  const orderBy = STOCK_ORDER[f.sort ?? "newest"];
 
   const [sizeCatalog, rowsResult, totalsResult] = await Promise.all([
     getSizeCatalog(db),
@@ -100,8 +115,8 @@ export async function listStocks(db: Executor, f: StockFilters, lowStockThreshol
         LEFT JOIN categories c ON c.id = p.category_id
         LEFT JOIN agg ON agg.product_id = p.id
        WHERE ${where}
-       ORDER BY p.created_at DESC
-       LIMIT ${STOCKS_PAGE} OFFSET ${(page - 1) * STOCKS_PAGE}
+       ORDER BY ${orderBy}, p.id
+       LIMIT ${limit} OFFSET ${(page - 1) * limit}
     `),
     db.execute<Record<string, Num>>(sql`
       WITH agg AS (
@@ -121,6 +136,7 @@ export async function listStocks(db: Executor, f: StockFilters, lowStockThreshol
              coalesce(sum(p.purchase_price_minor::bigint * coalesce(agg.on_hand, 0)), 0) AS purchase_value_minor,
              coalesce(sum(p.selling_price_minor::bigint * coalesce(agg.on_hand, 0)), 0) AS target_value_minor
         FROM products p
+        LEFT JOIN categories c ON c.id = p.category_id
         LEFT JOIN agg ON agg.product_id = p.id
        WHERE ${where}
     `),
@@ -129,7 +145,8 @@ export async function listStocks(db: Executor, f: StockFilters, lowStockThreshol
   const t = totalsResult.rows[0] ?? {};
   const totalPurchaseValueMinor = n(t.purchase_value_minor);
   const totalTargetValueMinor = n(t.target_value_minor);
-  const total = rowsResult.rows[0]?.total ?? 0;
+  // The totals query counts every match, so a page past the end still knows the total.
+  const total = n(t.products);
 
   return {
     rows: rowsResult.rows.map((r) => {
@@ -168,7 +185,8 @@ export async function listStocks(db: Executor, f: StockFilters, lowStockThreshol
     },
     total,
     page,
-    pageCount: Math.max(1, Math.ceil(total / STOCKS_PAGE)),
+    limit,
+    pageCount: Math.max(1, Math.ceil(total / limit)),
   };
 }
 
@@ -245,7 +263,49 @@ export async function restockOptions(db: Executor): Promise<RestockProductOption
   });
 }
 
-export async function listStockBatches(db: Executor, limit = 50) {
+export const batchFiltersSchema = z.object({
+  q: z.string().trim().max(100).optional().catch(undefined),
+  category: z.string().trim().max(40).optional().catch(undefined),
+  ...pagingSchema,
+});
+
+export type BatchFilters = z.infer<typeof batchFiltersSchema>;
+
+/** One page of stock purchase batches, newest first, searchable by batch, product, SKU, supplier or note. */
+export async function listStockBatchesPage(db: Executor, f: BatchFilters) {
+  const conds: SQL[] = [];
+  if (f.q) {
+    const term = likeTerm(f.q);
+    conds.push(
+      or(
+        ilike(stockBatches.batchNumber, term),
+        ilike(products.name, term),
+        ilike(products.sku, term),
+        ilike(stockBatches.supplier, term),
+        ilike(stockBatches.note, term),
+      )!,
+    );
+  }
+  if (f.category === "uncategorized") conds.push(sql`${stockBatches.categoryId} IS NULL`);
+  else if (f.category && /^[0-9a-f-]{36}$/i.test(f.category)) conds.push(eq(stockBatches.categoryId, f.category));
+  const where = conds.length ? and(...conds) : undefined;
+
+  const page = f.page ?? 1;
+  const limit = f.limit ?? DEFAULT_PAGE_SIZE;
+
+  const [rows, [{ total }]] = await Promise.all([
+    listStockBatches(db, limit, { where, offset: (page - 1) * limit }),
+    db
+      .select({ total: count() })
+      .from(stockBatches)
+      .innerJoin(products, eq(products.id, stockBatches.productId))
+      .where(where),
+  ]);
+
+  return { rows, total, page, limit, pageCount: Math.max(1, Math.ceil(total / limit)) };
+}
+
+export async function listStockBatches(db: Executor, limit = 50, opts: { where?: SQL; offset?: number } = {}) {
   return db
     .select({
       id: stockBatches.id,
@@ -268,8 +328,10 @@ export async function listStockBatches(db: Executor, limit = 50) {
     .innerJoin(products, eq(products.id, stockBatches.productId))
     .leftJoin(categories, eq(categories.id, stockBatches.categoryId))
     .leftJoin(users, eq(users.id, stockBatches.recordedBy))
-    .orderBy(desc(stockBatches.createdAt))
-    .limit(limit);
+    .where(opts.where)
+    .orderBy(desc(stockBatches.createdAt), desc(stockBatches.id))
+    .limit(limit)
+    .offset(opts.offset ?? 0);
 }
 
 /**

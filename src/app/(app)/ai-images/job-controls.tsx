@@ -1,11 +1,14 @@
 "use client";
 
-import { Box, Loader2, RotateCw } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Box, Loader2, RotateCw, X } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useTransition } from "react";
 import { toast } from "sonner";
+import { SearchBox, useListParams } from "@/components/app/list-filters";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 import { makeStoreCutoutsAction, regenerateImagesAction } from "../products/actions";
 
 /** Re-renders the page every 10 s while jobs are running. */
@@ -18,24 +21,58 @@ export function AutoRefresh() {
   return null;
 }
 
-export function StatusTabs() {
-  const router = useRouter();
-  const pathname = usePathname();
-  const params = useSearchParams();
+/** Status tabs, search and provider filter for the jobs table. Filters live in the URL. */
+export function JobFilters({ providers, counts }: { providers: { value: string; label: string }[]; counts: Partial<Record<string, number>> }) {
+  const { params, pending, update, clear } = useListParams();
+  const keys = ["status", "q", "provider"];
+  const active = keys.filter((k) => params.get(k)).length;
+  const total = Object.values(counts).reduce<number>((a, b) => a + (b ?? 0), 0);
+  const tab = (value: string, label: string, n: number) => (
+    <TabsTrigger value={value}>
+      {label} <span className="text-muted-foreground tabular">{n}</span>
+    </TabsTrigger>
+  );
   return (
-    <Tabs
-      value={params.get("status") ?? "all"}
-      onValueChange={(v) => router.replace(v === "all" ? pathname : `${pathname}?status=${v}`, { scroll: false })}
-      className="mb-4"
-    >
-      <TabsList>
-        <TabsTrigger value="all">All</TabsTrigger>
-        <TabsTrigger value="pending">Queued</TabsTrigger>
-        <TabsTrigger value="processing">Generating</TabsTrigger>
-        <TabsTrigger value="completed">Ready</TabsTrigger>
-        <TabsTrigger value="failed">Failed</TabsTrigger>
-      </TabsList>
-    </Tabs>
+    <div className={cn("mb-3 space-y-2", pending && "opacity-70")}>
+      <Tabs value={params.get("status") ?? "all"} onValueChange={(v) => update({ status: v })}>
+        <div className="overflow-x-auto">
+          <TabsList>
+            {tab("all", "All", total)}
+            {tab("pending", "Queued", counts.pending ?? 0)}
+            {tab("processing", "Generating", counts.processing ?? 0)}
+            {tab("completed", "Ready", counts.completed ?? 0)}
+            {tab("failed", "Failed", counts.failed ?? 0)}
+          </TabsList>
+        </div>
+      </Tabs>
+      <div className="flex flex-col gap-2 rounded-xl border bg-card p-2 sm:flex-row sm:items-center">
+        <SearchBox
+          value={params.get("q") ?? ""}
+          onSearch={(q) => update({ q })}
+          placeholder="Search product, SKU or error"
+          label="Search AI jobs"
+          className="w-full sm:w-80"
+        />
+        <Select value={params.get("provider") ?? "all"} onValueChange={(v) => update({ provider: v })}>
+          <SelectTrigger className="w-full sm:w-56" aria-label="Filter by AI provider">
+            <SelectValue placeholder="All providers" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All providers</SelectItem>
+            {providers.map((p) => (
+              <SelectItem key={p.value} value={p.value}>
+                {p.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {active > 0 && (
+          <Button variant="ghost" size="sm" onClick={() => clear(keys)}>
+            <X /> Clear filters ({active})
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }
 

@@ -143,7 +143,8 @@ export function AppShell({
           </SidebarFooter>
           <SidebarRail />
         </Sidebar>
-        <SidebarInset>
+        {/* min-w-0: without it a wide table stretches the whole page instead of scrolling inside its own box. */}
+        <SidebarInset className="min-w-0">
           <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-background/85 px-4 backdrop-blur md:rounded-t-xl">
             <SidebarTrigger className="-ml-1" />
             <div className="ml-auto flex items-center gap-1">
