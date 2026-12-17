@@ -12,7 +12,7 @@ import { getSettings } from "../settings";
 import { storage } from "../storage";
 import { composeMarketingCard } from "./compose";
 import { cutoutProvider, makeCutout } from "./cutout";
-import { buildPrompt } from "./prompt";
+import { buildProductOnlyPrompt, buildPrompt } from "./prompt";
 import { generateImages, PermanentAIError, PROVIDER_TIMEOUT_MS, QuotaExceededError } from "./provider";
 
 type Job = typeof aiGenerationJobs.$inferSelect;
@@ -100,6 +100,7 @@ async function processJob(db: Database, job: Job) {
       sourceImage: source,
       sourceContentType: original.contentType,
       prompt: buildPrompt({ ...product, category: product.category }),
+      fallbackPrompt: buildProductOnlyPrompt({ ...product, category: product.category }),
       count,
     },
     job.requestedProvider,

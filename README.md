@@ -85,6 +85,7 @@ Set `STORAGE_DRIVER=cloudinary` and `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY
 - **Setup:** set `AI_IMAGE_PROVIDER` and that provider's keys. For Cloudflare, create a free account; the Account ID is on the dashboard, and an API token comes from the "Workers AI" template.
 - **Fallback:** with `AI_FALLBACK_PROVIDER=gemini`, products still get photos after the free allowance runs out. Without a fallback, jobs wait until the allowance resets at 00:00 UTC, without using up their retries.
 - **Choosing per product:** when more than one provider is set up, **Regenerate AI images** on a product lets staff pick one, e.g. the paid one when the free result misses a print.
+- **Safety filter (Cloudflare error 3030):** Cloudflare sometimes refuses a harmless fashion photo. Each picture is then tried once more with a new seed and a product-only prompt (the garment on an invisible mannequin); pictures that worked are kept, and the job only fails if every picture is refused.
 - **Not configured:** without any key, products still save, and their AI jobs fail with "AI provider not configured".
 
 ### 4. Background jobs

@@ -15,9 +15,25 @@ export function buildPrompt(p: { name: string; description: string; audience: Au
     `Create a professional, photorealistic e-commerce fashion photograph of ${MODEL[p.audience]} wearing the exact clothing item shown in the reference image.`,
     `The item: ${p.name}${p.category ? ` (${p.category})` : ""}. ${p.description}`,
     "Reproduce the garment faithfully: keep the exact colours, fabric texture, cut, fit, stitching, prints, patterns, logos and any text on the garment. Do not redesign, recolour or add details to it.",
-    "The model is fully and modestly clothed, with tasteful complementary pieces that do not distract from the product. Natural skin, realistic hands and face.",
+    // Spell out a complete everyday outfit: vague wording ("modestly clothed", "skin") is what
+    // trips image safety filters, and a hoodie alone can come out without trousers.
+    "The model wears a complete, everyday outfit: the item above together with plain, neutral pieces such as full-length trousers or jeans, a simple top if needed, and shoes. Realistic hands and face.",
     "Setting: a clean, modern, softly blurred commercial background (light studio backdrop or an elegant minimal interior), with soft diffused studio lighting and gentle shadows.",
     "Framing: vertical portrait, the garment fully visible and in sharp focus, shot on a full-frame camera with an 85mm lens.",
+    "Do not add any text, watermark, price, label, logo or border to the image.",
+  ].join("\n");
+}
+
+/**
+ * Backup prompt with no person in it, used when a provider's safety filter refuses the
+ * model photo: the garment alone on an invisible mannequin, like a catalogue shot.
+ */
+export function buildProductOnlyPrompt(p: { name: string; description: string; category?: string | null }) {
+  return [
+    "Create a professional, photorealistic e-commerce product photograph of the exact clothing item shown in the reference image, shown on an invisible (ghost) mannequin so it keeps its natural 3D shape. No person, no body, no mannequin visible.",
+    `The item: ${p.name}${p.category ? ` (${p.category})` : ""}. ${p.description}`,
+    "Reproduce the garment faithfully: keep the exact colours, fabric texture, cut, stitching, prints, patterns, logos and any text on the garment. Do not redesign, recolour or add details to it.",
+    "Setting: a clean light studio backdrop with soft diffused lighting and gentle shadows. Vertical portrait framing, the whole garment visible and in sharp focus.",
     "Do not add any text, watermark, price, label, logo or border to the image.",
   ].join("\n");
 }

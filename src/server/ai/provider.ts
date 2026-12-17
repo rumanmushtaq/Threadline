@@ -8,6 +8,11 @@ export type GenerateRequest = {
   sourceImage: Buffer;
   sourceContentType: string;
   prompt: string;
+  /**
+   * Used when a provider's safety filter refuses `prompt`: a product-only photo with no
+   * person in it, which such filters almost never block.
+   */
+  fallbackPrompt?: string;
   count: number;
 };
 

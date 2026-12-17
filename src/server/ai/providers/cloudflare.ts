@@ -8,6 +8,15 @@ import {
   type ImageProvider,
 } from "../provider";
 
+/**
+ * Cloudflare's safety filter refused the request or the picture (error 3030). It often
+ * fires on harmless fashion photos and depends on the random seed, so a second try with
+ * another seed or a product-only prompt usually works.
+ */
+class SafetyBlockedError extends Error {}
+
+const SAFETY = /\b3030\b|nsfw|flagged|safety|unsafe|moderat|your output has/i;
+
 type CfResponse = {
   success?: boolean;
   result?: { image?: string };
@@ -36,8 +45,37 @@ export class CloudflareProvider implements ImageProvider {
     }
     const reference = await this.referenceImage(req.sourceImage);
     const out: GeneratedImage[] = [];
-    for (let i = 0; i < req.count; i++) out.push(await this.once(req.prompt, reference, i));
+    let blocked = 0;
+    for (let i = 0; i < req.count; i++) {
+      try {
+        out.push(await this.withSafetyRetry(req, reference, i));
+      } catch (err) {
+        if (err instanceof SafetyBlockedError) {
+          // Keep the pictures that did work instead of failing the whole job for one.
+          blocked++;
+          continue;
+        }
+        // Allowance ran out part-way: keep what was made rather than wasting it.
+        if (err instanceof QuotaExceededError && out.length > 0) return out;
+        throw err;
+      }
+    }
+    if (out.length === 0 && blocked > 0) {
+      throw new PermanentAIError(
+        "Cloudflare's safety filter blocked every picture of this item (code 3030). This is a false alarm that happens with some garments. Use Retry to try new pictures, or Upload instead.",
+      );
+    }
     return out;
+  }
+
+  /** One variation: the model photo, then once more with a new seed and the product-only prompt if the filter refuses it. */
+  private async withSafetyRetry(req: GenerateRequest, reference: Buffer, variation: number) {
+    try {
+      return await this.once(req.prompt, reference, variation);
+    } catch (err) {
+      if (!(err instanceof SafetyBlockedError)) throw err;
+      return this.once(req.fallbackPrompt ?? req.prompt, reference, variation);
+    }
   }
 
   /** The 4B model only accepts reference images smaller than 512×512. */
@@ -70,6 +108,7 @@ export class CloudflareProvider implements ImageProvider {
       if (res.status === 429 || /neuron|allocation|quota|rate limit|exceeded/i.test(message)) {
         throw new QuotaExceededError(`Cloudflare daily free allowance used up (${message})`);
       }
+      if (SAFETY.test(message)) throw new SafetyBlockedError(`Cloudflare: ${message}`);
       if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
         throw new PermanentAIError(`Cloudflare: ${message}`);
       }

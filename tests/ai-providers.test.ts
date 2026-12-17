@@ -43,6 +43,45 @@ describe("Cloudflare FLUX.2 provider", () => {
     expect(Math.max(meta.width!, meta.height!)).toBeLessThan(512);
   });
 
+  it("retries a picture the safety filter blocks with a new seed and the product-only prompt", async () => {
+    process.env.CLOUDFLARE_ACCOUNT_ID = "acc";
+    process.env.CLOUDFLARE_API_TOKEN = "tok";
+    const b64 = await pngB64();
+    const prompts: string[] = [];
+    const seeds: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      const form = init.body as FormData;
+      prompts.push(String(form.get("prompt")));
+      seeds.push(String(form.get("seed")));
+      // The first call is refused, everything after works.
+      if (prompts.length === 1) {
+        return new Response(JSON.stringify({ success: false, errors: [{ code: 3030, message: "AiError: AiError: Your output has been flagged" }] }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ success: true, result: { image: b64 } }), { status: 200 });
+    });
+    const out = await new CloudflareProvider().generate({ ...(await req()), fallbackPrompt: "product only, no person" });
+    expect(out).toHaveLength(2);
+    expect(prompts).toHaveLength(3);
+    expect(prompts[1]).toContain("product only, no person");
+    expect(seeds[1]).not.toBe(seeds[0]);
+  });
+
+  it("keeps the pictures that worked, and fails clearly only when every one is blocked", async () => {
+    process.env.CLOUDFLARE_ACCOUNT_ID = "acc";
+    process.env.CLOUDFLARE_API_TOKEN = "tok";
+    const b64 = await pngB64();
+    let calls = 0;
+    const blocked = () => new Response(JSON.stringify({ success: false, errors: [{ code: 3030, message: "AiError: Your output has been flagged" }] }), { status: 400 });
+    // Variation 1 works; variation 2 is blocked twice.
+    vi.stubGlobal("fetch", async () => (++calls === 1 ? new Response(JSON.stringify({ success: true, result: { image: b64 } }), { status: 200 }) : blocked()));
+    expect(await new CloudflareProvider().generate(await req())).toHaveLength(1);
+
+    vi.stubGlobal("fetch", async () => blocked());
+    const err = await new CloudflareProvider().generate(await req()).catch((e) => e);
+    expect(err).toBeInstanceOf(PermanentAIError);
+    expect(String(err.message)).toMatch(/safety filter/);
+  });
+
   it("reports a used-up daily allowance as a quota error and bad credentials as permanent", async () => {
     process.env.CLOUDFLARE_ACCOUNT_ID = "acc";
     process.env.CLOUDFLARE_API_TOKEN = "tok";
