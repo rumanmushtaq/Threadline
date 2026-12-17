@@ -3,7 +3,7 @@ import { toMinor } from "@/lib/format";
 import { recordSaleSchema, type SaleChannel } from "@/lib/validation/sale";
 import { parseOrThrow } from "./action";
 import { logActivity } from "./activity";
-import { applyCapitalChange } from "./capital";
+import { applyCapitalChange, postedCapitalMinor } from "./capital";
 import type { Database, Executor } from "./db";
 import { products, productSizes, shopSales } from "./db/schema";
 import { businessMidday, businessToday, type ResolvedRange } from "./date-range";
@@ -106,11 +106,12 @@ export async function cancelShopSale(db: Database, actorId: string, id: string) 
       userId: actorId,
     });
 
-    const reversalMinor = sale.unitPriceMinor * sale.quantity;
-    if (reversalMinor > 0) {
+    // Sales recorded before the capital ledger never added money, so there is nothing to take back.
+    const posted = await postedCapitalMinor(tx, "shop_sale", sale.id, ["sale_income", "sale_reversal"]);
+    if (posted !== 0) {
       await applyCapitalChange(tx, {
         type: "sale_reversal",
-        amountDeltaMinor: -reversalMinor,
+        amountDeltaMinor: -posted,
         referenceType: "shop_sale",
         referenceId: sale.id,
         description: `Shop sale ${sale.saleNumber} cancelled`,

@@ -44,13 +44,16 @@ import {
 
 export function CategoriesBoard({
   categories,
-  expenseCategories,
+  expenseCategories: expenseCategoriesProp,
   currency,
 }: {
   categories: CategoryDetail[];
-  expenseCategories: ExpenseCategoryDetail[];
+  /** null when the user may not see expenses: the expense section is left out. */
+  expenseCategories: ExpenseCategoryDetail[] | null;
   currency: string;
 }) {
+  const showExpenses = expenseCategoriesProp !== null;
+  const expenseCategories = useMemo(() => expenseCategoriesProp ?? [], [expenseCategoriesProp]);
   const can = useCan();
   const canManage = can("category.manage");
   const router = useRouter();
@@ -153,7 +156,9 @@ export function CategoriesBoard({
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi icon={Tags} label="Product categories" value={formatNumber(categories.length)} note={`${activeCount} active · ${categories.length - activeCount} hidden`} />
-        <Kpi icon={CheckCircle2} label="Expense categories" value={formatNumber(expenseCategories.length)} note={`${expenseCategories.filter((e) => e.isActive).length} active`} />
+        {showExpenses && (
+          <Kpi icon={CheckCircle2} label="Expense categories" value={formatNumber(expenseCategories.length)} note={`${expenseCategories.filter((e) => e.isActive).length} active`} />
+        )}
         <Kpi icon={FolderTree} label="Categorized products" value={formatNumber(totalProducts)} note={`${formatNumber(totalStockPieces)} pcs on hand`} />
         <Kpi icon={Boxes} label="Category stock value" value={formatMoney(totalStockTarget, currency)} note="at target sale prices" />
       </section>
@@ -164,9 +169,11 @@ export function CategoriesBoard({
             <TabsTrigger value="product">
               <Tags className="size-3.5" /> Product categories ({categories.length})
             </TabsTrigger>
-            <TabsTrigger value="expense">
-              <Receipt className="size-3.5" /> Expense categories ({expenseCategories.length})
-            </TabsTrigger>
+            {showExpenses && (
+              <TabsTrigger value="expense">
+                <Receipt className="size-3.5" /> Expense categories ({expenseCategories.length})
+              </TabsTrigger>
+            )}
           </TabsList>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -278,6 +285,7 @@ export function CategoriesBoard({
           )}
         </TabsContent>
 
+        {showExpenses && (
         <TabsContent value="expense" className="mt-4">
           {filteredExp.length === 0 ? (
             <EmptyState
@@ -357,6 +365,7 @@ export function CategoriesBoard({
             </div>
           )}
         </TabsContent>
+        )}
       </Tabs>
 
       {editingProd && (

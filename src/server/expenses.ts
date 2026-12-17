@@ -3,7 +3,7 @@ import { toMinor } from "@/lib/format";
 import { expenseCategorySchema, expenseInputSchema } from "@/lib/validation/expense";
 import { parseOrThrow } from "./action";
 import { logActivity } from "./activity";
-import { applyCapitalChange } from "./capital";
+import { applyCapitalChange, postedCapitalMinor } from "./capital";
 import type { Database, Executor } from "./db";
 import { expenseCategories, expenses, users } from "./db/schema";
 import { businessMidday, businessToday, type ResolvedRange } from "./date-range";
@@ -61,14 +61,18 @@ export async function cancelExpense(db: Database, actorId: string, id: string) {
       .where(and(eq(expenses.id, id), isNull(expenses.cancelledAt)))
       .returning({ id: expenses.id, expenseNumber: expenses.expenseNumber, amountMinor: expenses.amountMinor });
     if (!row) throw new AppError("This expense was not found or is already cancelled.", "CONFLICT");
-    await applyCapitalChange(tx, {
-      type: "expense_reversal",
-      amountDeltaMinor: row.amountMinor,
-      referenceType: "expense",
-      referenceId: row.id,
-      description: `Expense ${row.expenseNumber} cancelled`,
-      userId: actorId,
-    });
+    // Expenses recorded before the capital ledger never took money out, so there is nothing to give back.
+    const posted = await postedCapitalMinor(tx, "expense", row.id, ["expense", "expense_reversal"]);
+    if (posted !== 0) {
+      await applyCapitalChange(tx, {
+        type: "expense_reversal",
+        amountDeltaMinor: -posted,
+        referenceType: "expense",
+        referenceId: row.id,
+        description: `Expense ${row.expenseNumber} cancelled`,
+        userId: actorId,
+      });
+    }
     await logActivity(tx, { userId: actorId, action: "expense.cancelled", entityType: "expense", entityId: row.id, metadata: { expenseNumber: row.expenseNumber } });
     return row;
   });

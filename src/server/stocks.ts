@@ -276,7 +276,8 @@ export async function listStockBatches(db: Executor, limit = 50) {
  * Adds a new stock purchase batch to an existing product (restocking in the same category),
  * updates stock per size, logs stock_batches, and deducts total cost from the business base amount.
  */
-export async function restockProduct(db: Database, actorId: string, raw: unknown) {
+/** `canEditPrices`: only users allowed to edit products may overwrite the product's own prices. */
+export async function restockProduct(db: Database, actorId: string, raw: unknown, opts: { canEditPrices: boolean }) {
   const input = parseOrThrow(restockSchema, raw);
   const unitCostMinor = toMinor(input.purchasePrice);
   const unitTargetPriceMinor = toMinor(input.sellingPrice);
@@ -292,7 +293,7 @@ export async function restockProduct(db: Database, actorId: string, raw: unknown
       throw new AppError("This product is archived. Restore it before adding stock.", "VALIDATION");
     }
 
-    if (input.updateProductPrices) {
+    if (input.updateProductPrices && opts.canEditPrices) {
       await tx
         .update(products)
         .set({

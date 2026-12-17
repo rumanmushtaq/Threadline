@@ -15,8 +15,12 @@ export default async function EditProductPage({ params }: { params: Promise<{ id
   await requirePageUser("product.edit");
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const [product, categories, settings] = await Promise.all([getProductDetail(db, id), listCategories(db), getSettings(db)]);
+  const [product, allCategories, settings] = await Promise.all([getProductDetail(db, id), listCategories(db, false), getSettings(db)]);
   if (!product) notFound();
+  // Active categories, plus the product's own one even when hidden, so the picker never shows blank.
+  const categories = allCategories
+    .filter((c) => c.isActive || c.id === product.categoryId)
+    .map((c) => ({ id: c.id, name: c.isActive ? c.name : `${c.name} (hidden)` }));
   return (
     <div className="max-w-3xl">
       <PageHeader

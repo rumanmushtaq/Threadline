@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { useCan } from "@/components/app/permissions";
 import { Textarea } from "@/components/ui/textarea";
 import { formatMoney, formatNumber, fromMinor } from "@/lib/format";
 import { AUDIENCE_LABEL } from "@/lib/sizes";
@@ -35,6 +36,7 @@ export function AddStockDialog({
   trigger?: React.ReactNode;
 }) {
   const router = useRouter();
+  const canEditPrices = useCan()("product.edit");
   const [open, setOpen] = useState(false);
 
   const initialProduct = initialProductId ? options.find((o) => o.id === initialProductId) : undefined;
@@ -120,7 +122,7 @@ export function AddStockDialog({
       productId: product.id,
       purchasePrice: Number(purchasePrice),
       sellingPrice: Number(sellingPrice),
-      updateProductPrices: updatePrices,
+      updateProductPrices: canEditPrices && updatePrices,
       supplier,
       note,
       lines,
@@ -294,13 +296,15 @@ export function AddStockDialog({
                 </div>
               </div>
 
-              <label className="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm">
-                <span>
-                  <span className="block font-medium">Update product default prices</span>
-                  <span className="text-xs text-muted-foreground">Apply this purchase & target price to the product record.</span>
-                </span>
-                <Switch checked={updatePrices} onCheckedChange={setUpdatePrices} />
-              </label>
+              {canEditPrices && (
+                <label className="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm">
+                  <span>
+                    <span className="block font-medium">Update product default prices</span>
+                    <span className="text-xs text-muted-foreground">Apply this purchase & target price to the product record.</span>
+                  </span>
+                  <Switch checked={updatePrices} onCheckedChange={setUpdatePrices} />
+                </label>
+              )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">

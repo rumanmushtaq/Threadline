@@ -250,16 +250,28 @@ export async function deleteProduct(db: Database, actorId: string, id: string) {
     if (history.orders || history.sales) {
       throw new AppError("This product has sales or orders, so it is part of your money history. Archive it instead.", "CONFLICT");
     }
-    // Refund any recorded purchase cost for this never-sold product in the business capital ledger.
-    const batches = await tx.delete(stockBatches).where(eq(stockBatches.productId, id)).returning({ totalCostMinor: stockBatches.totalCostMinor });
-    const refundMinor = batches.reduce((s, b) => s + Number(b.totalCostMinor), 0);
+    // Give back the purchase cost of the pieces still on the shelf only: pieces removed earlier
+    // (damaged, lost) were really paid for. Valued at the batches' average unit cost.
+    const [onHandRow] = await tx
+      .select({ onHand: sql<string | null>`sum(${productSizes.onHand})` })
+      .from(productSizes)
+      .where(eq(productSizes.productId, id));
+    const batches = await tx
+      .delete(stockBatches)
+      .where(eq(stockBatches.productId, id))
+      .returning({ quantity: stockBatches.quantity, totalCostMinor: stockBatches.totalCostMinor });
+    const boughtQty = batches.reduce((s, b) => s + b.quantity, 0);
+    const boughtCostMinor = batches.reduce((s, b) => s + Number(b.totalCostMinor), 0);
+    const keptQty = Math.min(Number(onHandRow?.onHand ?? 0), boughtQty);
+    const refundMinor = boughtQty > 0 ? Math.round((boughtCostMinor * keptQty) / boughtQty) : 0;
     if (refundMinor > 0) {
+      // Posted as a negative purchase so the Purchases total nets out (not as new capital added).
       await applyCapitalChange(tx, {
-        type: "capital_in",
+        type: "stock_purchase",
         amountDeltaMinor: refundMinor,
         referenceType: "product",
         referenceId: id,
-        description: `Product deleted: ${product.name} (${product.sku}) · refunded stock cost`,
+        description: `Product deleted: ${product.name} (${product.sku}) · refunded cost of ${keptQty} pcs on hand`,
         userId: actorId,
       });
     }

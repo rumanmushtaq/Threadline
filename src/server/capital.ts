@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { formatMoney, toMinor } from "@/lib/format";
 import { capitalAdjustmentSchema, setBaseCapitalSchema } from "@/lib/validation/capital";
@@ -54,6 +54,25 @@ export async function applyCapitalChange(tx: Executor, c: CapitalChange) {
   });
 
   return updated;
+}
+
+/**
+ * Net amount the ledger already holds for one record, e.g. an expense or a shop sale.
+ * Records made before the capital ledger existed have no entry and return 0, so undoing
+ * them must not touch the balance.
+ */
+export async function postedCapitalMinor(tx: Executor, referenceType: string, referenceId: string, types: CapitalTxnType[]) {
+  const [row] = await tx
+    .select({ total: sql<string | null>`sum(${capitalTransactions.amountDeltaMinor})` })
+    .from(capitalTransactions)
+    .where(
+      and(
+        eq(capitalTransactions.referenceType, referenceType),
+        eq(capitalTransactions.referenceId, referenceId),
+        inArray(capitalTransactions.type, types),
+      ),
+    );
+  return Number(row?.total ?? 0);
 }
 
 export async function setBaseCapital(db: Database, actorId: string, raw: unknown) {

@@ -3,8 +3,10 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getCapitalSummary, listCapitalTransactions, recordCapitalAdjustment, setBaseCapital } from "@/server/capital";
 import { createCategory, deleteCategory, listCategoriesDetailed, updateCategory } from "@/server/categories";
 import { businessToday } from "@/server/date-range";
-import { capitalTransactions, categories } from "@/server/db/schema";
-import { createProduct, getProductDetail } from "@/server/products";
+import { capitalTransactions, categories, expenses } from "@/server/db/schema";
+import { addExpense, cancelExpense, listExpenseCategories } from "@/server/expenses";
+import { recordStockMovement } from "@/server/inventory";
+import { createProduct, deleteProduct, getProductDetail } from "@/server/products";
 import { recordShopSale } from "@/server/shop-sales";
 import { createSize, deleteSize, listSizes, updateSize } from "@/server/sizes";
 import { listStockBatches, listStocks, restockProduct } from "@/server/stocks";
@@ -65,6 +67,46 @@ describe("sizes CRUD", () => {
       await testImage(),
     );
     await expect(deleteSize(db, ids.adminId, created.id)).rejects.toThrow(/cannot be deleted/i);
+    expect((await listSizes(db)).find((s) => s.id === created.id)?.hasHistory).toBe(true);
+  });
+
+  it("keeps at least one active size in every group", async () => {
+    const all = await listSizes(db);
+    const xl = all.find((s) => s.code === "XL")!;
+    const l = all.find((s) => s.code === "L")!;
+    const m = all.find((s) => s.code === "M")!;
+    const hide = (s: typeof xl) => updateSize(db, ids.adminId, { ...s, isActive: false });
+
+    // Adult = M, L, XL. Hiding two is fine, the last one is refused.
+    await hide(xl);
+    await hide(l);
+    await expect(hide(m)).rejects.toThrow(/Adult would have no active sizes/);
+    await expect(deleteSize(db, ids.adminId, m.id)).rejects.toThrow(/no active sizes/);
+    expect((await listSizes(db)).find((s) => s.code === "M")?.isActive).toBe(true);
+  });
+
+  it("renames the size inside stock batch history too", async () => {
+    const created = await createSize(db, ids.adminId, {
+      code: "XXL",
+      label: "Double Extra Large",
+      format: "alpha",
+      audiences: ["adult"],
+      sortOrder: 70,
+      isActive: true,
+    });
+    const product = await createProduct(
+      db,
+      ids.staffId,
+      productInput({ audience: "adult", quantity: 5, sizes: [{ size: "XXL", quantity: 5 }] }),
+      await testImage(),
+    );
+    await updateSize(db, ids.adminId, { ...created, code: "2XL", label: "2XL" });
+
+    const detail = await getProductDetail(db, product.id);
+    expect(detail?.sizes.find((s) => s.size === "2XL")?.onHand).toBe(5);
+    const batches = await listStockBatches(db);
+    expect(batches.flatMap((b) => b.sizeBreakdown.map((x) => x.size))).toContain("2XL");
+    expect(batches.flatMap((b) => b.sizeBreakdown.map((x) => x.size))).not.toContain("XXL");
   });
 });
 
@@ -181,15 +223,20 @@ describe("stocks module and category restocking", () => {
     expect(initialStocks.summary.estimatedProfitMinor).toBe(700_000);
 
     // Restock same category product with 15 more pieces @ Rs. 550 cost, Rs. 1,300 target
-    const batch = await restockProduct(db, ids.staffId, {
-      productId: prod.id,
-      purchasePrice: 550,
-      sellingPrice: 1300,
-      updateProductPrices: true,
-      supplier: "Lahore Wholesale",
-      note: "Restock batch",
-      lines: [{ size: "M", quantity: 10 }, { size: "XL", quantity: 5 }],
-    });
+    const batch = await restockProduct(
+      db,
+      ids.adminId,
+      {
+        productId: prod.id,
+        purchasePrice: 550,
+        sellingPrice: 1300,
+        updateProductPrices: true,
+        supplier: "Lahore Wholesale",
+        note: "Restock batch",
+        lines: [{ size: "M", quantity: 10 }, { size: "XL", quantity: 5 }],
+      },
+      { canEditPrices: true },
+    );
     expect(batch.batchNumber).toBe("STK-000002");
     expect(batch.totalCostMinor).toBe(825_000); // 15 * 550
 
@@ -205,5 +252,59 @@ describe("stocks module and category restocking", () => {
     const capital = await getCapitalSummary(db);
     expect(capital.purchasesMinor).toBe(500_000 + 825_000);
     expect(capital.currentCapitalMinor).toBe(10_000_000 - 1_325_000);
+  });
+});
+
+describe("capital stays correct", () => {
+  it("does not let staff change product prices through Add Stock", async () => {
+    const prod = await createProduct(db, ids.staffId, productInput({ purchasePrice: 500, sellingPrice: 1200 }), await testImage());
+    const batch = await restockProduct(
+      db,
+      ids.staffId,
+      { productId: prod.id, purchasePrice: 100, sellingPrice: 200, updateProductPrices: true, lines: [{ size: "M", quantity: 2 }] },
+      { canEditPrices: false },
+    );
+    expect(batch.totalCostMinor).toBe(20_000); // the batch still uses the cost they entered
+    const detail = await getProductDetail(db, prod.id);
+    expect(detail?.purchasePriceMinor).toBe(50_000);
+    expect(detail?.sellingPriceMinor).toBe(120_000);
+  });
+
+  it("reverses a cancelled expense once, and leaves pre-ledger expenses out of capital", async () => {
+    await setBaseCapital(db, ids.adminId, { amount: 10_000, mode: "set_base", note: "Start" });
+    const [cat] = await listExpenseCategories(db);
+    const today = businessToday();
+
+    const exp = await addExpense(db, ids.adminId, { categoryId: cat.id, amount: 500, spentOn: today, paymentMethod: "cash" });
+    expect((await getCapitalSummary(db)).currentCapitalMinor).toBe(950_000);
+    await cancelExpense(db, ids.adminId, exp.id);
+    expect((await getCapitalSummary(db)).currentCapitalMinor).toBe(1_000_000);
+
+    // An expense saved before the capital ledger existed has no capital entry.
+    const [old] = await db
+      .insert(expenses)
+      .values({ categoryId: cat.id, amountMinor: 500_000, spentAt: new Date(), paymentMethod: "cash", recordedBy: ids.adminId })
+      .returning({ id: expenses.id });
+    await cancelExpense(db, ids.adminId, old.id);
+    expect((await getCapitalSummary(db)).currentCapitalMinor).toBe(1_000_000);
+  });
+
+  it("refunds only the cost of pieces still on hand when a product is deleted", async () => {
+    await setBaseCapital(db, ids.adminId, { amount: 10_000, mode: "set_base", note: "Start" });
+    const prod = await createProduct(
+      db,
+      ids.staffId,
+      productInput({ quantity: 10, sizes: [{ size: "M", quantity: 10 }], purchasePrice: 100 }),
+      await testImage(),
+    );
+    expect((await getCapitalSummary(db)).currentCapitalMinor).toBe(1_000_000 - 100_000);
+
+    await recordStockMovement(db, ids.adminId, { productId: prod.id, kind: "stock_out", reason: "Damaged", lines: [{ size: "M", quantity: 4 }] });
+    await deleteProduct(db, ids.adminId, prod.id);
+
+    const summary = await getCapitalSummary(db);
+    expect(summary.currentCapitalMinor).toBe(1_000_000 - 40_000); // the 4 damaged pieces stay spent
+    expect(summary.purchasesMinor).toBe(40_000);
+    expect(summary.capitalInMinor).toBe(0);
   });
 });

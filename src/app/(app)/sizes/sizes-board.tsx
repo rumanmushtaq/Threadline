@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Check, Eye, EyeOff, Loader2, Pencil, Plus, Ruler, Search, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import type { z } from "zod";
 import { useCan } from "@/components/app/permissions";
@@ -281,7 +281,9 @@ export function SizesBoard({ initialSizes }: { initialSizes: SizeRow[] }) {
             <AlertDialogTitle>Delete size {deleting?.code}?</AlertDialogTitle>
             <AlertDialogDescription>
               {deleting?.hasHistory
-                ? `Size ${deleting.code} is already used in existing stock, orders, or shop sales (${deleting.productCount} products). You cannot delete it without breaking history — hide it instead.`
+                ? deleting.isActive
+                  ? `Size ${deleting.code} is already used in existing stock, orders, or shop sales. You cannot delete it without breaking history — hide it instead.`
+                  : `Size ${deleting.code} is already used in existing stock, orders, or shop sales, so it cannot be deleted. It is already hidden, so new products will not use it.`
                 : `Size "${deleting?.code} (${deleting?.label})" will be permanently removed.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -292,12 +294,12 @@ export function SizesBoard({ initialSizes }: { initialSizes: SizeRow[] }) {
                 Delete size
               </AlertDialogAction>
             ) : (
-              deleting && (
+              deleting?.isActive && (
                 <AlertDialogAction
                   onClick={async () => {
                     const target = deleting;
                     setDeleting(null);
-                    if (target.isActive) await toggleActive(target);
+                    await toggleActive(target);
                   }}
                 >
                   Hide instead
@@ -345,8 +347,8 @@ function SizeDialog({
   });
 
   const { errors, isSubmitting } = form.formState;
-  const format = form.watch("format");
-  const selectedAudiences = form.watch("audiences");
+  const format = useWatch({ control: form.control, name: "format" });
+  const selectedAudiences = useWatch({ control: form.control, name: "audiences" }) ?? [];
 
   const toggleAudience = (a: Audience) => {
     const next = selectedAudiences.includes(a) ? selectedAudiences.filter((x) => x !== a) : [...selectedAudiences, a];
