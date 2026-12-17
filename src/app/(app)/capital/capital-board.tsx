@@ -35,9 +35,11 @@ import { formatDateTime, formatMoney, formatNumber, fromMinor } from "@/lib/form
 import { applyServerErrors } from "@/lib/form-errors";
 import { cn } from "@/lib/utils";
 import {
+  CAPITAL_ADJUSTMENT_KINDS,
   capitalAdjustmentSchema,
   setBaseCapitalSchema,
   type CapitalAdjustmentInput,
+  type CapitalAdjustmentKind,
   type SetBaseCapitalInput,
 } from "@/lib/validation/capital";
 import type { CapitalTxnType } from "@/server/capital";
@@ -133,7 +135,7 @@ export function CapitalBoard({
         actions={
           <>
             <Button variant="outline" onClick={() => setAdjustOpen(true)}>
-              <Plus /> Add / Withdraw cash
+              <Plus /> Add entry
             </Button>
             <Button onClick={() => setBaseOpen(true)}>
               <SlidersHorizontal /> Set base amount
@@ -147,7 +149,7 @@ export function CapitalBoard({
           <div>
             <p className="font-medium">Set your starting business base amount</p>
             <p className="text-xs text-muted-foreground">
-              For example, set {formatMoney(5000000, cur)} as your starting capital. Every stock purchase will subtract from it and every sale will add to it automatically.
+              For example, set {formatMoney(5000000, cur)} as your starting capital. Every stock purchase will subtract from it and every sale will add to it automatically. Bought or sold before using the app? Record it with Add entry → Past purchase or Past sale.
             </p>
           </div>
           <Button size="sm" onClick={() => setBaseOpen(true)}>
@@ -450,6 +452,33 @@ function SetBaseDialog({
   );
 }
 
+const ADJUST_TEXT: Record<CapitalAdjustmentKind, { tab: string; help: string; placeholder: string; saved: string }> = {
+  capital_in: {
+    tab: "Add capital (+)",
+    help: "Cash the owner puts into the business.",
+    placeholder: "e.g. Owner added funds for new stock",
+    saved: "Capital added",
+  },
+  capital_out: {
+    tab: "Withdraw cash (−)",
+    help: "Cash the owner takes out of the business.",
+    placeholder: "e.g. Owner profit draw",
+    saved: "Capital withdrawn",
+  },
+  stock_purchase: {
+    tab: "Past purchase (−)",
+    help: "Clothes bought outside the app, e.g. before you started using it. Only the money is recorded; no stock is added. For new stock, use Stocks → Add stock.",
+    placeholder: "e.g. First batch of clothes, bought before using the app",
+    saved: "Past purchase recorded",
+  },
+  sale_income: {
+    tab: "Past sale (+)",
+    help: "Money from sales made outside the app, e.g. before you started using it. No stock is taken out. For new sales, use the Sold button or orders.",
+    placeholder: "e.g. Sales of the first batch",
+    saved: "Past sale recorded",
+  },
+};
+
 function CapitalAdjustDialog({
   currency,
   currentMinor,
@@ -470,12 +499,13 @@ function CapitalAdjustDialog({
     },
   });
   const kind = form.watch("kind");
+  const text = ADJUST_TEXT[kind];
   const { errors, isSubmitting } = form.formState;
 
   const submit = form.handleSubmit(async (values) => {
     const res = await recordCapitalAdjustmentAction(values);
     if (!res.ok) return applyServerErrors(res, form.setError);
-    toast.success(values.kind === "capital_in" ? "Capital added" : "Capital withdrawn");
+    toast.success(ADJUST_TEXT[values.kind].saved);
     onSaved();
   });
 
@@ -483,16 +513,20 @@ function CapitalAdjustDialog({
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Add or withdraw cash</DialogTitle>
+          <DialogTitle>Add an entry</DialogTitle>
           <DialogDescription>Live balance: {formatMoney(currentMinor, currency)}</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-4">
-          <Tabs value={kind} onValueChange={(v) => form.setValue("kind", v as "capital_in" | "capital_out")}>
-            <TabsList className="w-full">
-              <TabsTrigger value="capital_in">Add capital (+)</TabsTrigger>
-              <TabsTrigger value="capital_out">Withdraw cash (−)</TabsTrigger>
+          <Tabs value={kind} onValueChange={(v) => form.setValue("kind", v as CapitalAdjustmentKind)}>
+            <TabsList className="grid h-auto w-full grid-cols-2">
+              {CAPITAL_ADJUSTMENT_KINDS.map((k) => (
+                <TabsTrigger key={k} value={k}>
+                  {ADJUST_TEXT[k].tab}
+                </TabsTrigger>
+              ))}
             </TabsList>
           </Tabs>
+          <p className="text-xs text-muted-foreground">{text.help}</p>
 
           <div className="space-y-1.5">
             <Label htmlFor="adj-amount">Amount</Label>
@@ -505,7 +539,7 @@ function CapitalAdjustDialog({
 
           <div className="space-y-1.5">
             <Label htmlFor="adj-note">Reason / note</Label>
-            <Textarea id="adj-note" rows={2} placeholder={kind === "capital_in" ? "e.g. Owner added funds for new stock" : "e.g. Owner profit draw"} aria-invalid={!!errors.note} {...form.register("note")} />
+            <Textarea id="adj-note" rows={2} placeholder={text.placeholder} aria-invalid={!!errors.note} {...form.register("note")} />
             {errors.note && <p className="text-xs text-destructive">{errors.note.message}</p>}
           </div>
 

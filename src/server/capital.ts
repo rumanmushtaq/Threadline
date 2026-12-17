@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { formatMoney, toMinor } from "@/lib/format";
-import { capitalAdjustmentSchema, setBaseCapitalSchema } from "@/lib/validation/capital";
+import { capitalAdjustmentSchema, setBaseCapitalSchema, type CapitalAdjustmentKind } from "@/lib/validation/capital";
 import { parseOrThrow } from "./action";
 import { logActivity } from "./activity";
 import type { Database, Executor } from "./db";
@@ -133,28 +133,33 @@ export async function setBaseCapital(db: Database, actorId: string, raw: unknown
   });
 }
 
+const ADJUSTMENT_META: Record<CapitalAdjustmentKind, { sign: 1 | -1; description: string; action: string }> = {
+  capital_in: { sign: 1, description: "Capital added", action: "capital.added" },
+  capital_out: { sign: -1, description: "Capital withdrawn", action: "capital.withdrawn" },
+  // Recorded by hand, with no product or stock behind them: purchases and sales made outside the app.
+  stock_purchase: { sign: -1, description: "Past stock purchase", action: "capital.past_purchase" },
+  sale_income: { sign: 1, description: "Past sales income", action: "capital.past_sale" },
+};
+
 export async function recordCapitalAdjustment(db: Database, actorId: string, raw: unknown) {
   const input = parseOrThrow(capitalAdjustmentSchema, raw);
   const minor = toMinor(input.amount);
-  const delta = input.kind === "capital_in" ? minor : -minor;
+  const meta = ADJUSTMENT_META[input.kind];
 
   return db.transaction(async (tx) => {
     const s = await getSettings(tx);
     const updated = await applyCapitalChange(tx, {
       type: input.kind,
-      amountDeltaMinor: delta,
+      amountDeltaMinor: meta.sign * minor,
       referenceType: "manual",
-      description:
-        input.kind === "capital_in"
-          ? `Capital added (${formatMoney(minor, s.currencySymbol)})`
-          : `Capital withdrawn (${formatMoney(minor, s.currencySymbol)})`,
+      description: `${meta.description} (${formatMoney(minor, s.currencySymbol)})`,
       note: input.note,
       userId: actorId,
     });
 
     await logActivity(tx, {
       userId: actorId,
-      action: input.kind === "capital_in" ? "capital.added" : "capital.withdrawn",
+      action: meta.action,
       entityType: "capital",
       entityId: "1",
       metadata: { amountMinor: minor, note: input.note },

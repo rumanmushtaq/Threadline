@@ -52,6 +52,8 @@ const LABELS: Record<string, string> = {
   "capital.base_set": "updated the business base amount",
   "capital.added": "added business capital",
   "capital.withdrawn": "withdrew business capital",
+  "capital.past_purchase": "recorded a past stock purchase",
+  "capital.past_sale": "recorded past sales income",
   "stock.purchased": "purchased and added stock",
 };
 

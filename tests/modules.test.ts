@@ -196,6 +196,31 @@ describe("business base amount and capital ledger", () => {
     // Ledger is immutable at DB level
     await expect(db.delete(capitalTransactions)).rejects.toThrow();
   });
+
+  it("records past purchases and sales by hand, without touching stock (50000 - 43800 + 50150 = 56350)", async () => {
+    await setBaseCapital(db, ids.adminId, { amount: 50_000, mode: "set_base", note: "Opening capital" });
+    await recordCapitalAdjustment(db, ids.adminId, { kind: "stock_purchase", amount: 43_800, note: "First batch, before the app" });
+    await recordCapitalAdjustment(db, ids.adminId, { kind: "sale_income", amount: 50_150, note: "First batch sold" });
+
+    const summary = await getCapitalSummary(db);
+    expect(summary.baseCapitalMinor).toBe(5_000_000);
+    expect(summary.purchasesMinor).toBe(4_380_000);
+    expect(summary.salesMinor).toBe(5_015_000);
+    expect(summary.capitalInMinor).toBe(0);
+    expect(summary.currentCapitalMinor).toBe(5_635_000);
+    // The calculation shown on the page adds up.
+    expect(
+      summary.baseCapitalMinor + summary.capitalInMinor - summary.capitalOutMinor - summary.purchasesMinor + summary.salesMinor - summary.expensesMinor,
+    ).toBe(summary.currentCapitalMinor);
+
+    const purchases = await listCapitalTransactions(db, { group: "purchases" });
+    expect(purchases.rows.map((r) => r.amountDeltaMinor)).toEqual([-4_380_000]);
+    const sales = await listCapitalTransactions(db, { group: "sales" });
+    expect(sales.rows.map((r) => r.balanceAfterMinor)).toEqual([5_635_000]);
+
+    // No stock exists behind these entries.
+    expect((await listStocks(db, {}, 5)).summary.onHand).toBe(0);
+  });
 });
 
 describe("stocks module and category restocking", () => {
