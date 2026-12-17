@@ -123,7 +123,12 @@ export function AppShell({
                         const Icon = ICONS[item.key] ?? Shirt;
                         return (
                           <SidebarMenuItem key={item.key}>
-                            <SidebarMenuButton asChild isActive={isActive(item.href)} tooltip={item.label}>
+                            <SidebarMenuButton
+                              asChild
+                              isActive={isActive(item.href)}
+                              tooltip={item.label}
+                              className="data-active:bg-sidebar-primary data-active:font-semibold data-active:text-sidebar-primary-foreground data-active:shadow-sm data-active:hover:bg-sidebar-primary/90 data-active:hover:text-sidebar-primary-foreground"
+                            >
                               <Link href={item.href}>
                                 <Icon />
                                 <span>{item.label}</span>
